@@ -84,6 +84,21 @@ test('concurrent writes serialize without losing entries; imported fields cannot
   assert.equal(f.store.entries.length,8); assert.ok(f.store.entries.every(e=>e.id!=='injected'&&e.revisions.length===0));
   const restored = await new LibraryStore(join(f.dir,'library.json')).load(); assert.equal(restored.entries.length,8);
 });
+test('AI HTTP flow persists evidence, requires consent and marks edited sources stale', async t => {
+  let calls=0;
+  const f=await fixture(t,{analysisConfig:{endpoint:'https://ai.example/v1',apiKey:'mock',model:'mock',fetchImpl:async()=>{calls++;return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({summary:'测试概述',topics:[{name:'成长',evidence:[{entryId:f.store.entries[0].id,quote:'认真记录'}]}],profile:[],changes:[]})}}]}));}}});
+  await f.login(); const saved=await f.store.add(entry());
+  assert.equal((await f.request('analysis','POST',{entryIds:[saved.id]})).status,400); assert.equal(calls,0);
+  const response=await f.request('analysis','POST',{entryIds:[saved.id],consent:true}); assert.equal(response.status,200);
+  const result=await response.json(); assert.equal(result.stale,false); assert.equal(result.analyzing,false); assert.equal(result.analysis.kind,'ai-analysis'); assert.equal(calls,1);
+  const disk=JSON.parse(await readFile(join(f.dir,'analysis.json'),'utf8')); assert.equal(disk.topics[0].evidence[0].entryId,saved.id);
+  await f.store.update(saved.id,entry({body:'新的思想内容。'}));
+  assert.equal((await (await f.request('analysis')).json()).stale,true);
+  const reloaded=await createApp({dataFile:join(f.dir,'library.json'),password:'test-password',secret:'test-secret',analysisConfig:{}});
+  reloaded.server.listen(0,'127.0.0.1'); await once(reloaded.server,'listening');
+  t.after(()=>new Promise(resolve=>reloaded.server.close(resolve)));
+  assert.equal(reloaded.store.entries[0].body,'新的思想内容。');
+});
 test('production cookies are Secure', async t => {
   const f = await fixture(t,{production:true});
   const response = await f.request('login','POST',{password:'test-password'},{Origin:f.origin.replace('http:','https:')});

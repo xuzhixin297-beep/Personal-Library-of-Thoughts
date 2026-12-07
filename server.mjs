@@ -76,7 +76,7 @@ export async function createApp(options = {}) {
             const result = await analyzeEntries(structuredClone(selected),analysisConfig);
             await mkdir(dirname(analysisFile),{recursive:true});
             const temp = `${analysisFile}.tmp`; await writeFile(temp,JSON.stringify(result,null,2),{mode:0o600}); await rename(temp,analysisFile);
-            analysis = result; return send(res,200,analysisState());
+            analysis = result; analyzing = false; return send(res,200,analysisState());
           } finally { analyzing = false; }
         }
         throw new AppError('API 不存在',404);
