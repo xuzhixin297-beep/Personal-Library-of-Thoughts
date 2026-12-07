@@ -8,6 +8,7 @@ import { AppError, LibraryStore } from './lib/store.mjs';
 import { isLoopback, makeAuth } from './lib/auth.mjs';
 import { createSupabaseAuthVerifier, SupabaseAuthError } from './lib/supabase-auth.mjs';
 import { createSupabaseClient, SupabaseAdapterError } from './lib/supabase-client.mjs';
+import { runtimeOptions } from './lib/runtime-config.mjs';
 const root = dirname(fileURLToPath(import.meta.url));
 const STATIC_FILES = new Map([['/','index.html'], ['/index.html','index.html'], ['/app.js','app.js'], ['/style.css','style.css'], ['/favicon.svg','favicon.svg']]);
 const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.svg':'image/svg+xml' };
@@ -136,6 +137,6 @@ export async function createApp(options = {}) {
   return { server, store, host, basePath };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const app = await createApp(); const port = Number(process.env.PORT || 3000);
+  const app = await createApp(runtimeOptions()); const port = Number(process.env.PORT || 3000);
   app.server.listen(port,app.host,() => console.log(`图书馆已启动：http://${app.host}:${port}${app.basePath}/`));
 }

@@ -2,7 +2,9 @@
 
 当前为 **API-only** 实现，现有前端仍使用本地密码、cookie、全量列表及其他本地 API，尚不兼容此模式。默认启动继续使用本地 LibraryStore。本实现仅经 mock 远端 fetch 的 HTTP 集成测试验证，**未完成真实 Supabase 环境验收**。
 
-通过程序调用显式启用；暂不从环境变量启用，也没有前端模式切换：
+命令行启动可显式设置 `LIBRARY_MODE=supabase`、`SUPABASE_URL`、`SUPABASE_PUBLISHABLE_KEY`；缺少配置或模式拼写错误会拒绝启动，不回退本地。默认 `LIBRARY_MODE=local`。不要设置管理员密钥；这里不接收用户访问令牌，令牌仅随每次 API 请求提供。现有前端只显示云端界面未接入提示。
+
+也可通过程序调用显式启用：
 
 ```js
 import { createApp } from '../server.mjs';
