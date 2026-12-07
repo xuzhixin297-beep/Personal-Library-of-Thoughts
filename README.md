@@ -9,7 +9,7 @@
 - 本地模式：原有密码登录与JSON存储，支持修订、导入、备份和可选AI。
 - 云端模式：设置 `LIBRARY_MODE=supabase`、`SUPABASE_URL`、`SUPABASE_PUBLISHABLE_KEY` 显式启用。已有邮箱密码登录、分页阅读、新建与带修订历史的编辑；仅页面内存保存访问令牌，刷新需重新登录。尚未支持云端导入、备份或分析。参见 [云端界面](docs/cloud-ui.md) 与 [HTTP接口](docs/supabase-http.md)。
 - Supabase权限：隔离PostgreSQL16的RLS测试通过，真实项目尚未部署验收。参见 [设置与验证](docs/supabase-setup.md)。
-- 微信：仅有采集状态机与本机截图/OCR工具，未接通真实自动浏览。参见 [开源调研](docs/wechat-open-source-research.md) 和 [采集契约](docs/capture-contract.md)。
+- 微信：仅有采集状态机与本机截图/OCR工具，未接通真实自动浏览。**把已有文章搬进来的具体做法见 [微信内容导入指南](docs/wechat-import-guide.md)**。参见 [开源调研](docs/wechat-open-source-research.md) 和 [采集契约](docs/capture-contract.md)。
 - 主站：已核实为 Astro 静态 GitHub Pages，无 Node 运行时。集成决策为独立 Node 服务置于隐藏 URL，主站零改动、不加导航入口。参见 [主站集成](docs/main-site-integration.md) 与 [部署边界](docs/deployment.md)。
 
 ## 本地运行
