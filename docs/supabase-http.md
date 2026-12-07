@@ -34,7 +34,14 @@ Supabase 模式启动时不实例化或 load 本地 LibraryStore，也不读取�
 - `POST /api/entries`：需要同源 `Origin` 和 `application/json`；沿用 5 MiB JSON 请求上限。正文为适配器支持的原文字段，不允许注入 owner、id、hash 或 revisions；成功返回 201 `{ entry }`。
 - `PUT /api/entries/:uuid`：需要同源 `Origin` 和 `application/json`；沿用 5 MiB JSON 请求上限。正文为适配器支持的原文字段。适配器先读取当前版本，字段有变化时把上一版快照追加进 `revisions`，再以乐观条件（`updated_at` 相等）写入；并发冲突返回 409，请求者应刷新后重试。成功返回 200 `{ entry }`。
 
-其他所有 API / 方法，包括 login、logout、import、export、analysis、profile 和 topics，经过 Bearer 验证后明确返回 501。它们不执行本地业务；缺少或无效 Bearer 时优先返回认证错误。
+- `POST /api/import/preview`：需要同源 `Origin` 和 `application/json`；正文为原文字段数组或 `{version:1,entries:[...]}` 导出对象。适配器校验并对照现有条目去重（正文 hash 或来源 URL 相同），返回 `{total,accepted,duplicates,items}`。
+- `POST /api/import`：同上正文；只写入去重后的新条目，`{version:1}` 完整导出对象会保留原 id、时间戳与修订历史。返回 `{imported,duplicates,entries}`。
+- `GET /api/export`：返回 `{version:1,exportedAt,entries}`（完整库，含修订历史），带 `Content-Disposition` 附件头。
+- `GET /api/topics`：返回 `{topics:[{name,count}]}`。`POST /api/topics/rename`（同源 Origin）把 `from` 主题重命名/合并为 `to`，返回 `{from,to,affected}`。
+- `GET /api/profile`：返回带原文引用的主题统计画像（computeProfile）。
+- `GET /api/analysis`：返回 `{enabled,model,analyzing,analysis,stale}`。`POST /api/analysis`（同源 Origin）选择 1–30 篇 `entryIds` 并同意发送，调用外部 AI，结果存入 `library_analyses` / `library_analysis_inputs`。
+
+其余本地 API 在云端不适用：`POST /api/login`、`POST /api/logout`、`DELETE /api/entries/:uuid` 及其他未列出的路径 / 方法，经过 Bearer 验证后明确返回 501；缺少或无效 Bearer 时优先返回认证错误。
 
 Auth 成功只证明身份，**不能证明此人是图书馆 owner**。数据访问范围及写入许可完全由 Supabase 数据库 RLS 决定；空列表并不证明 owner 身份，也不证明可写。部署前必须独立配置并验收表结构、RLS 和实际用户权限。
 

@@ -102,3 +102,72 @@ test('response size limits apply to both header and streamed bytes, including sl
   await assert.rejects(client(async () => new Response('{', { headers: { 'content-type': 'application/json' } })).getEntry(ID), code('invalid_response'));
   await assert.rejects(client(async () => new Response(new ReadableStream({ start() {} }), { headers: { 'content-type': 'application/json' } }), { timeoutMs: 10 }).getEntry(ID), code('timeout'));
 });
+test('listAllEntries walks every page preserving order', async () => {
+  const mk = i => row('00000000-0000-4000-8000-' + String(i).padStart(12, '0'));
+  let pages = 0;
+  const api = client(async url => {
+    pages++;
+    const query = new URL(url).searchParams;
+    if (!query.get('id')) { assert.equal(query.get('limit'), '101'); return json(Array.from({ length: 101 }, (_, i) => mk(i))); }
+    assert.equal(query.get('id'), 'gt.00000000-0000-4000-8000-000000000099');
+    return json([mk(100)]);
+  });
+  const all = await api.listAllEntries();
+  assert.equal(pages, 2); assert.equal(all.length, 101); assert.equal(all[100].id, '00000000-0000-4000-8000-000000000100');
+});
+test('previewImport dedups against existing entries by content hash and source URL', async () => {
+  const api = client(async () => json([row()]));
+  const same = { ...fields, title: '换个标题' };
+  const sameUrl = { title: '另一篇', body: '完全不同的内容', sourceType: 'wechat', sourceUrl: fields.sourceUrl, publishedAt: '2026-01-01', topics: [] };
+  const fresh = { title: '新文', body: '全新的正文', sourceType: 'note', sourceUrl: '', publishedAt: '2026-01-02', topics: ['新'] };
+  const preview = await api.previewImport([same, sameUrl, fresh]);
+  assert.equal(preview.total, 3); assert.equal(preview.accepted, 1); assert.equal(preview.duplicates, 2);
+  assert.deepEqual(preview.items.map(i => i.status), ['duplicate', 'duplicate', 'new']);
+  assert.deepEqual(preview.items[2].entry, fresh);
+});
+test('importEntries bulk inserts only new entries and returns decoded entries', async () => {
+  const fresh = { title: '新文', body: '全新的正文', sourceType: 'note', sourceUrl: '', publishedAt: '2026-01-02', topics: ['新'] };
+  let posted = null;
+  const api = client(async (url, options) => {
+    if (options.method === 'POST') {
+      posted = JSON.parse(options.body);
+      return json([{ id: ID2, title: fresh.title, body: fresh.body, source_type: 'note', source_url: '', published_at: fresh.publishedAt, topics: fresh.topics, content_hash: contentHash(fresh), imported_at: '2026-12-07T00:00:00Z', updated_at: '2026-12-07T00:00:00Z', revisions: [] }], 201);
+    }
+    return json([row()]);
+  });
+  const result = await api.importEntries([{ ...fields, title: '换个标题' }, fresh]);
+  assert.equal(result.imported, 1); assert.equal(result.duplicates, 1); assert.equal(result.entries.length, 1); assert.equal(result.entries[0].title, fresh.title);
+  assert.equal(Array.isArray(posted), true); assert.equal(posted.length, 1); assert.equal(posted[0].title, fresh.title); assert.equal(posted[0].content_hash, contentHash(fresh));
+  assert.equal((await api.importEntries([{ ...fields }])).imported, 0);
+});
+test('importEntries restore preserves ids, timestamps and revision snapshots', async () => {
+  const restored = { ...fields, id: ID2, hash: contentHash(fields), importedAt: '2026-06-01T08:00:00Z', updatedAt: '2026-06-02T09:00:00Z', revisions: [{ ...fields, id: ID2, hash: contentHash(fields), importedAt: '2026-06-01T08:00:00Z', updatedAt: '2026-06-02T09:00:00Z' }] };
+  let posted = null;
+  const api = client(async (url, options) => {
+    if (options.method === 'POST') {
+      posted = JSON.parse(options.body);
+      return json([{ id: ID2, title: fields.title, body: fields.body, source_type: fields.sourceType, source_url: fields.sourceUrl, published_at: fields.publishedAt, topics: fields.topics, content_hash: contentHash(fields), imported_at: '2026-06-01T08:00:00.000Z', updated_at: '2026-06-02T09:00:00.000Z', revisions: [{ ...fields, id: ID2, hash: contentHash(fields), importedAt: '2026-06-01T08:00:00Z', updatedAt: '2026-06-02T09:00:00Z' }] }], 201);
+    }
+    return json([]);
+  });
+  const result = await api.importEntries({ version: 1, entries: [restored] });
+  assert.equal(result.imported, 1);
+  assert.equal(posted[0].id, ID2); assert.equal(posted[0].imported_at, '2026-06-01T08:00:00.000Z'); assert.equal(posted[0].revisions[0].id, ID2);
+  assert.equal(result.entries[0].revisions.length, 1);
+});
+test('saveAnalysis persists result and provenance; getAnalysis reads the latest result', async () => {
+  const analysis = { kind: 'ai-analysis', generatedAt: '2026-12-07T00:00:00Z', model: 'deepseek-chat', inputHashes: { [ID]: contentHash(fields) }, summary: '总结', topics: [], profile: [], changes: [] };
+  const calls = [];
+  const api = client(async (url, options) => {
+    const path = new URL(url).pathname;
+    calls.push({ path, method: options.method, body: options.body ? JSON.parse(options.body) : null });
+    if (path.endsWith('/library_analyses')) { if (options.method === 'POST') return json([{ id: ID2 }], 201); return json([{ result: analysis }]); }
+    if (path.endsWith('/library_analysis_inputs')) return json([{ analysis_id: ID2 }], 201);
+    return json([]);
+  });
+  assert.equal(await api.saveAnalysis(analysis), ID2);
+  assert.equal(calls[0].path.endsWith('/library_analyses'), true); assert.equal(calls[0].body.kind, 'ai-analysis'); assert.equal(calls[0].body.result.summary, '总结');
+  assert.equal(calls[1].path.endsWith('/library_analysis_inputs'), true); assert.equal(calls[1].body[0].entry_id, ID); assert.equal(calls[1].body[0].input_hash, contentHash(fields));
+  assert.equal((await api.getAnalysis()).summary, '总结');
+  assert.equal(await client(async url => new URL(url).pathname.endsWith('/library_analyses') ? json([]) : json([])).getAnalysis(), null);
+});

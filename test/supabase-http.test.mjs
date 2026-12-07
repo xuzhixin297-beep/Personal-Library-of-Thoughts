@@ -83,7 +83,7 @@ test('Origin, JSON content type and 5 MiB bound reject before a database write',
 });
 test('unsupported APIs return 501 and never touch local library or analysis state', async t => {
   const f = await fixture(t, url => { assert.ok(auth(url)); return json({ id:ID }); });
-  for (const [path,method] of [['login','POST'],['logout','POST'],['import','POST'],['import/preview','POST'],['export','GET'],['analysis','GET'],['analysis','POST'],['profile','GET'],['topics','GET'],['entries','DELETE'],['unknown','GET']]) assert.equal((await f.request(path,{method,body:method === 'POST' ? {} : undefined})).status,501);
+  for (const [path,method] of [['login','POST'],['logout','POST'],['entries','DELETE'],['unknown','GET']]) assert.equal((await f.request(path,{method,body:method === 'POST' ? {} : undefined})).status,501);
   assert.equal(await readFile(join(f.dir,'library.json'),'utf8'),'invalid local JSON');
   assert.deepEqual(await readdir(f.dir),['analysis.json','library.json']);
   assert.deepEqual(await readdir(join(f.dir,'analysis.json')),[]);
@@ -100,4 +100,35 @@ test('HTTP safely maps Auth and REST failures without leaking provider payloads 
     const response = await f.request('entries'); assert.equal(response.status,status,`${phase} ${failure}`);
     assert.doesNotMatch(await response.text(),/user\.valid\.signature|sb_publishable_example|demo\.supabase/);
   }
+});
+test('HTTP serves cloud export, topics and profile from adapter entries', async t => {
+  const f = await fixture(t, url => auth(url) ? json({ id:ID }) : json([row()]));
+  const exported = await f.request('export'); assert.equal(exported.status,200);
+  const data = await exported.json(); assert.equal(data.version,1); assert.equal(data.entries.length,1); assert.equal(data.entries[0].id,ID);
+  assert.equal(exported.headers.get('content-disposition'),'attachment; filename="library-export.json"');
+  assert.deepEqual(await (await f.request('topics')).json(),{ topics:[] });
+  const profile = await (await f.request('profile')).json(); assert.equal(profile.kind,'topic-statistics'); assert.equal(profile.entryCount,1);
+});
+test('HTTP imports new entries in cloud mode with app-level dedup', async t => {
+  const fresh = { title:'新文', body:'全新的正文', sourceType:'note', sourceUrl:'', publishedAt:'2026-01-02', topics:['新'] };
+  const f = await fixture(t, (url, options) => {
+    if (auth(url)) return json({ id:ID });
+    if (options.method === 'POST') { const body = JSON.parse(options.body); assert.equal(body.length,1); assert.equal(body[0].title,'新文'); return json([{ id:ID2, title:fresh.title, body:fresh.body, source_type:'note', source_url:'', published_at:fresh.publishedAt, topics:fresh.topics, content_hash:contentHash(fresh), imported_at:'2026-12-07T00:00:00Z', updated_at:'2026-12-07T00:00:00Z', revisions:[] }],201); }
+    return json([row()]);
+  });
+  const preview = await (await f.request('import/preview',{method:'POST',body:[{ ...fields, title:'重复' },fresh]})).json();
+  assert.equal(preview.total,2); assert.equal(preview.accepted,1); assert.equal(preview.duplicates,1);
+  const result = await (await f.request('import',{method:'POST',body:[{ ...fields, title:'重复' },fresh]})).json();
+  assert.equal(result.imported,1); assert.equal(result.duplicates,1); assert.equal(result.entries[0].id,ID2);
+});
+test('HTTP reports cloud analysis disabled without AI config and rejects POST', async t => {
+  const f = await fixture(t, url => { if (auth(url)) return json({ id:ID }); if (url.pathname.endsWith('/library_analyses')) return json([]); return json([row()]); });
+  assert.deepEqual(await (await f.request('analysis')).json(),{ enabled:false, model:null, analyzing:false, analysis:null, stale:false });
+  assert.equal((await f.request('analysis',{method:'POST',body:{ consent:true, entryIds:[ID] }})).status,503);
+});
+test('HTTP validates cloud topic rename and counts affected entries', async t => {
+  const f = await fixture(t, url => { if (auth(url)) return json({ id:ID }); return json([row()]); });
+  assert.equal((await f.request('topics/rename',{method:'POST',body:{ from:'', to:'x' }})).status,400);
+  assert.equal((await f.request('topics/rename',{method:'POST',body:{ from:'a', to:'a' }})).status,400);
+  assert.deepEqual(await (await f.request('topics/rename',{method:'POST',body:{ from:'不存在', to:'新' }})).json(),{ from:'不存在', to:'新', affected:0 });
 });

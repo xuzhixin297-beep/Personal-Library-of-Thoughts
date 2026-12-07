@@ -4,7 +4,7 @@ import { analyzeEntries } from './lib/analysis.mjs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
-import { AppError, LibraryStore } from './lib/store.mjs';
+import { AppError, LibraryStore, computeProfile, computeTopics } from './lib/store.mjs';
 import { isLoopback, makeAuth } from './lib/auth.mjs';
 import { createSupabaseAuthVerifier, SupabaseAuthError } from './lib/supabase-auth.mjs';
 import { createSupabaseClient, SupabaseAdapterError } from './lib/supabase-client.mjs';
@@ -105,6 +105,46 @@ export async function createApp(options = {}) {
           if (/^\/api\/entries\/[^/]+$/.test(path) && req.method === 'PUT') {
             checkOrigin(req);
             return send(res,200,{ entry:await client.updateEntry(path.split('/').pop(),await json(req)) });
+          }
+          if (path === '/api/import/preview' && req.method === 'POST') { checkOrigin(req); return send(res,200,await client.previewImport(await json(req))); }
+          if (path === '/api/import' && req.method === 'POST') { checkOrigin(req); return send(res,200,await client.importEntries(await json(req))); }
+          if (path === '/api/export' && req.method === 'GET') return send(res,200,{ version:1, exportedAt:new Date().toISOString(), entries:await client.listAllEntries() },{ 'Content-Disposition':'attachment; filename="library-export.json"' });
+          if (path === '/api/topics' && req.method === 'GET') return send(res,200,{ topics:computeTopics(await client.listAllEntries()) });
+          if (path === '/api/topics/rename' && req.method === 'POST') {
+            checkOrigin(req);
+            const body = await json(req);
+            const from = typeof body?.from === 'string' ? body.from.trim() : '';
+            const to = typeof body?.to === 'string' ? body.to.trim() : '';
+            if (!from || !to || from.length > 60 || to.length > 60 || from === to) throw new AppError('主题名需为1至60字符且新旧不同');
+            let affected = 0;
+            for (const entry of await client.listAllEntries()) {
+              if (!entry.topics.includes(from)) continue;
+              const topics = [...new Set(entry.topics.map(name => name === from ? to : name))];
+              await client.updateEntry(entry.id,{ title:entry.title, body:entry.body, sourceType:entry.sourceType, sourceUrl:entry.sourceUrl, publishedAt:entry.publishedAt, topics });
+              affected++;
+            }
+            return send(res,200,{ from, to, affected });
+          }
+          if (path === '/api/profile' && req.method === 'GET') return send(res,200,computeProfile(await client.listAllEntries()));
+          if (path === '/api/analysis' && req.method === 'GET') {
+            const entries = await client.listAllEntries();
+            const analysis = await client.getAnalysis();
+            return send(res,200,{ enabled:analysisEnabled, model:analysisEnabled ? analysisConfig.model : null, analyzing, analysis, stale:Boolean(analysis && Object.entries(analysis.inputHashes).some(([id,hash]) => entries.find(e => e.id === id)?.hash !== hash)) });
+          }
+          if (path === '/api/analysis' && req.method === 'POST') {
+            if (!analysisEnabled) throw new AppError('尚未配置 AI 服务，原文不会发送至外部',503);
+            if (analyzing) throw new AppError('分析正在进行，请稍后查看',409);
+            const body = await json(req);
+            if (body?.consent !== true || !Array.isArray(body.entryIds) || !body.entryIds.length || body.entryIds.length > 30 || new Set(body.entryIds).size !== body.entryIds.length) throw new AppError('需要明确选择1至30篇原文并同意发送至配置的 AI 服务');
+            const all = await client.listAllEntries();
+            const selected = body.entryIds.map(id => all.find(e => e.id === id));
+            if (selected.some(e => !e)) throw new AppError('所选原文不存在');
+            analyzing = true;
+            try {
+              const result = await analyzeEntries(structuredClone(selected),analysisConfig);
+              await client.saveAnalysis(result);
+              return send(res,200,{ enabled:true, model:analysisConfig.model, analyzing:false, analysis:result, stale:false });
+            } finally { analyzing = false; }
           }
           throw new AppError('Supabase 模式暂不支持此 API',501);
         }

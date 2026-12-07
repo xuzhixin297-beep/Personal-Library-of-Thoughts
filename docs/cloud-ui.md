@@ -6,6 +6,6 @@
 
 access token 只保存在页面 JS 内存，通过同源 API 的 Bearer 头发送；没有 localStorage、sessionStorage 或 URL token。请求结束即清空密码输入；退出、401 和本地到期计时器清空 token、全部已加载原文、阅读器、编辑器及筛选状态。页面刷新需要重新登录；退出仅终止本页面会话，不撤销 Supabase 上游 token。
 
-云端支持 adapter 游标分页、单篇读取、新建。每页 50 篇，短页的 `hasMore: null` 仍允许继续加载，直到空页。页面提示搜索、筛选和日期排序仅基于已加载原文，不声明全库完整性。统计、主题视图、画像/分析、导入/导出及编辑入口隐藏；后端未实现 API 仍保持原有 501 行为。文本渲染使用 textContent / DOM API，不使用 innerHTML。
+云端支持 adapter 游标分页、单篇读取、新建、编辑、导入/导出、主题浏览与重命名、画像与 AI 分析。每页 50 篇，短页的 `hasMore: null` 仍允许继续加载，直到空页。页面提示搜索、筛选和日期排序仅基于已加载原文，不声明全库完整性；主题、画像与导入去重基于 `listAllEntries` 拉取的全库可见快照，仍受 RLS 可见范围约束。文本渲染使用 textContent / DOM API，不使用 innerHTML。
 
 验证：`npm test`、`node --check public/app.js`。新增 mock HTTP 测试覆盖登录最小返回值与独立身份验证、密码错误、Origin、固定 endpoint、remoteAddress 限流、响应字段与错误脱敏、重定向、64 KiB 流边界、网络失败及超时。未连接真实 Supabase，未使用真实账号。真实 RLS、账号策略与浏览器交互/无障碍仍需集成验收；mock 通过不证明云端 owner 或写入权限。
