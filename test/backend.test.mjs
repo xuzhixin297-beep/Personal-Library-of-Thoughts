@@ -18,6 +18,23 @@ async function fixture(t, options = {}) {
   const login = async () => { const res = await request('login','POST',{ password:'test-password' }); assert.equal(res.status,200); cookie = res.headers.get('set-cookie').split(';')[0]; return res; };
   return { ...app, request, login, dir, origin };
 }
+test('DATA_FILE environment persists across app recreation and explicit option wins', async () => {
+  const dir = await mkdtemp(join(tmpdir(),'library-env-'));
+  const previous = process.env.DATA_FILE;
+  try {
+    process.env.DATA_FILE = join(dir,'external','library.json');
+    const options = {password:'test-password',secret:'test-secret'};
+    const first = await createApp(options); const saved = await first.store.add(entry());
+    const restored = await createApp(options);
+    assert.equal(restored.store.entries[0].id,saved.id);
+    assert.equal(JSON.parse(await readFile(process.env.DATA_FILE,'utf8')).entries[0].id,saved.id);
+    const separate = await createApp({...options,dataFile:join(dir,'separate.json')});
+    assert.equal(separate.store.entries.length,0);
+  } finally {
+    if(previous === undefined) delete process.env.DATA_FILE; else process.env.DATA_FILE = previous;
+    await rm(dir,{recursive:true,force:true});
+  }
+});
 test('remote binding requires both explicit secrets; generated password only logged', async () => {
   await assert.rejects(createApp({ host:'0.0.0.0', password:'x', secret:'' }),/OWNER_PASSWORD/);
   const dir = await mkdtemp(join(tmpdir(),'library-config-')); const logs=[];
