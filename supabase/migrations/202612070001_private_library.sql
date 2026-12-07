@@ -1,5 +1,6 @@
--- REVIEW DRAFT ONLY. Run deliberately in a Supabase SQL editor as postgres.
--- No JSON import, API switch, Auth user creation, or Storage bucket is performed.
+-- Private personal library: deploy migration. Run ONCE in the Supabase SQL Editor.
+-- Creates the owner allowlist, the is_library_owner() guard, and the four data
+-- tables with row-level security. Not idempotent — running twice errors on `create`.
 begin;
 
 create schema if not exists private;
