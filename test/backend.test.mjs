@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { once } from 'node:events';
+import { createApp } from '../server.mjs';
+import { validateEntry, LibraryStore } from '../lib/store.mjs';
+const entry = (extra = {}) => ({ title:'成长记录', body:'我开始认真记录自己的选择。', sourceType:'note', sourceUrl:'', publishedAt:'2024-02-29', topics:['成长'], ...extra });
+async function fixture(t, options = {}) {
+  const dir = await mkdtemp(join(tmpdir(),'library-test-'));
+  const app = await createApp({ dataFile:join(dir,'library.json'), password:'test-password', secret:'test-secret', ...options });
+  app.server.listen(0,'127.0.0.1'); await once(app.server,'listening');
+  const origin = `http://127.0.0.1:${app.server.address().port}`;
+  t.after(async () => { await new Promise(resolve => app.server.close(resolve)); await rm(dir,{ recursive:true, force:true }); });
+  let cookie = '';
+  const request = (path, method='GET', body, custom = {}) => fetch(`${origin}/library/api/${path}`,{ method, headers:{ Origin:origin, Cookie:cookie, 'Content-Type':'application/json', ...custom }, body:body === undefined ? undefined : JSON.stringify(body) });
+  const login = async () => { const res = await request('login','POST',{ password:'test-password' }); assert.equal(res.status,200); cookie = res.headers.get('set-cookie').split(';')[0]; return res; };
+  return { ...app, request, login, dir, origin };
+}
+test('remote binding requires both explicit secrets; generated password only logged', async () => {
+  await assert.rejects(createApp({ host:'0.0.0.0', password:'x', secret:'' }),/OWNER_PASSWORD/);
+  const dir = await mkdtemp(join(tmpdir(),'library-config-')); const logs=[];
+  try { const app = await createApp({ password:'', secret:'', log:line=>logs.push(line), dataFile:join(dir,'missing.json') }); assert.equal(app.host,'127.0.0.1'); assert.equal(logs.length,1); assert.match(logs[0],/密码：.{32}/); } finally { await rm(dir,{recursive:true,force:true}); }
+});
+test('anonymous API reads and writes blocked; strict session logout invalidates cookie', async t => {
+  const f = await fixture(t);
+  assert.deepEqual(await (await f.request('session')).json(),{ authenticated:false });
+  for (const route of ['entries','export','topics','profile','analysis']) assert.equal((await f.request(route)).status,401);
+  assert.equal((await f.request('entries','POST',entry())).status,401);
+  const response = await f.login(); const cookie = response.headers.get('set-cookie');
+  assert.match(cookie,/HttpOnly/); assert.match(cookie,/SameSite=Strict/);
+  assert.deepEqual(await (await f.request('session')).json(),{ authenticated:true });
+  assert.equal((await f.request('logout','POST',{})).status,200);
+  assert.equal((await f.request('entries')).status,401);
+});
+test('AI stays disabled without configuration and cannot transmit articles', async t => {
+  const f = await fixture(t,{analysisConfig:{}}); await f.login();
+  const status=await (await f.request('analysis')).json(); assert.equal(status.enabled,false); assert.equal(status.analysis,null);
+  assert.equal((await f.request('analysis','POST',{consent:true,entryIds:['missing']})).status,503);
+});
+test('Origin enforced including login; forged cookies fail; login rate limited', async t => {
+  const f = await fixture(t);
+  assert.equal((await f.request('login','POST',{ password:'test-password' },{ Origin:'https://evil.example' })).status,403);
+  assert.equal((await f.request('entries','GET',undefined,{ Cookie:'library_session=forged.invalid' })).status,401);
+  for (let i=0;i<10;i++) assert.equal((await f.request('login','POST',{ password:'wrong' })).status,401);
+  assert.equal((await f.request('login','POST',{ password:'test-password' })).status,429);
+});
+test('entry validation rejects impossible dates, unsafe URLs and oversized values', () => {
+  for (const patch of [{publishedAt:'2023-02-29'},{publishedAt:'2024-04-31'},{publishedAt:'not-a-date'},{sourceUrl:'javascript:alert(1)'},{sourceUrl:'https://user:pass@example.com'},{title:'x'.repeat(301)},{body:' '},{topics:[1]},{sourceType:'unknown'}]) assert.throws(()=>validateEntry(entry(patch)));
+  assert.equal(validateEntry(entry({publishedAt:''})).publishedAt,'');
+});
+test('preview is read-only, import atomic and deduplicated, revisions persist and evidence quoted', async t => {
+  const f = await fixture(t); await f.login();
+  const payload = { entries:[entry(),entry({title:'同正文'}),entry({title:'另文',body:'另一段原文',sourceUrl:'https://example.com/a'}),entry({title:'同链接',body:'不同正文',sourceUrl:'https://example.com/a'})] };
+  const preview = await (await f.request('import/preview','POST',payload)).json();
+  assert.equal(preview.accepted,2); assert.equal(preview.duplicates,2); assert.equal(f.store.entries.length,0);
+  assert.equal((await f.request('import','POST',{entries:[entry(),entry({publishedAt:'2020-02-30'})]})).status,400); assert.equal(f.store.entries.length,0);
+  const imported = await (await f.request('import','POST',payload)).json(); assert.equal(imported.imported,2);
+  const id = imported.entries[0].id;
+  const changed = await (await f.request(`entries/${id}`,'PUT',entry({body:'我进一步记录选择的原因。'}))).json();
+  assert.equal(changed.entry.revisions[0].body,entry().body);
+  const disk = JSON.parse(await readFile(join(f.dir,'library.json'),'utf8')); assert.equal(disk.entries[0].revisions.length,1);
+  const profile = await (await f.request('profile')).json(); assert.match(profile.disclaimer,/不是人格结论/); assert.equal(profile.topics[0].evidence[0].quote,changed.entry.body);
+  const exported = await (await f.request('export')).json(); assert.equal(exported.version,1); assert.equal(exported.entries.length,2);
+  assert.equal((await f.request('import/preview','POST',exported)).status,200);
+  const restored = await new LibraryStore(join(f.dir,'restored.json')).load();
+  await restored.import(exported);
+  assert.deepEqual(restored.entries,exported.entries);
+});
+test('batch and byte bounds, static file isolation and prefix routing', async t => {
+  const f = await fixture(t); await f.login();
+  assert.equal((await f.request('import','POST',{entries:Array.from({length:501},()=>entry())})).status,400);
+  assert.equal((await f.request('entries','POST',{body:'x'.repeat(6*1024*1024)})).status,413);
+  for (const path of ['/data/library.json','/server.mjs','/lib/store.mjs','/package.json','/library/data/library.json','/library/%2e%2e/server.mjs']) assert.equal((await fetch(f.origin+path)).status,404);
+  assert.equal((await fetch(f.origin+'/api/session')).status,200);
+  const stylesheet = await fetch(f.origin+'/library/style.css');
+  assert.equal(stylesheet.status,200);
+  assert.match(stylesheet.headers.get('content-type'),/text\/css/);
+});
+test('concurrent writes serialize without losing entries; imported fields cannot replace identity', async t => {
+  const f = await fixture(t);
+  await Promise.all(Array.from({length:8},(_,i)=>f.store.add(entry({body:`原文 ${i}`,id:'injected',revisions:[{}]}))));
+  assert.equal(f.store.entries.length,8); assert.ok(f.store.entries.every(e=>e.id!=='injected'&&e.revisions.length===0));
+  const restored = await new LibraryStore(join(f.dir,'library.json')).load(); assert.equal(restored.entries.length,8);
+});
+test('production cookies are Secure', async t => {
+  const f = await fixture(t,{production:true});
+  const response = await f.request('login','POST',{password:'test-password'},{Origin:f.origin.replace('http:','https:')});
+  assert.equal(response.status,200); assert.match(response.headers.get('set-cookie'),/; Secure/);
+});

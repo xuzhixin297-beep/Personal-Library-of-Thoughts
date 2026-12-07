@@ -1,0 +1,97 @@
+import http from 'node:http';
+import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
+import { analyzeEntries } from './lib/analysis.mjs';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { randomBytes } from 'node:crypto';
+import { AppError, LibraryStore } from './lib/store.mjs';
+import { isLoopback, makeAuth } from './lib/auth.mjs';
+const root = dirname(fileURLToPath(import.meta.url));
+const STATIC_FILES = new Map([['/','index.html'], ['/index.html','index.html'], ['/app.js','app.js'], ['/style.css','style.css'], ['/favicon.svg','favicon.svg']]);
+const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.svg':'image/svg+xml' };
+export async function createApp(options = {}) {
+  const host = options.host ?? process.env.HOST ?? '127.0.0.1';
+  const password = options.password ?? process.env.OWNER_PASSWORD;
+  const secret = options.secret ?? process.env.SESSION_SECRET;
+  if (!isLoopback(host) && (!password || !secret)) throw new Error('非 loopback 绑定必须配置 OWNER_PASSWORD 和 SESSION_SECRET');
+  const actualPassword = password || randomBytes(24).toString('base64url');
+  if (!password) (options.log ?? console.log)(`本次启动的图书馆密码：${actualPassword}`);
+  const production = options.production ?? process.env.NODE_ENV === 'production';
+  const basePath = (options.basePath ?? process.env.BASE_PATH ?? '/library').replace(/\/$/,'');
+  if (basePath && !/^\/[a-zA-Z0-9_/-]+$/.test(basePath)) throw new Error('BASE_PATH 无效');
+  const store = await new LibraryStore(options.dataFile ?? resolve(root,'data/library.json')).load();
+  const analysisFile = resolve(dirname(store.file), 'analysis.json');
+  let analysis = null, analyzing = false;
+  try { analysis = JSON.parse(await readFile(analysisFile, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const analysisConfig = options.analysisConfig ?? { endpoint:process.env.AI_ENDPOINT, apiKey:process.env.AI_API_KEY, model:process.env.AI_MODEL };
+  const analysisEnabled = Boolean(analysisConfig.endpoint && analysisConfig.apiKey && analysisConfig.model);
+  const analysisState = () => ({ enabled:analysisEnabled, model:analysisEnabled ? analysisConfig.model : null, analyzing, analysis, stale:Boolean(analysis && Object.entries(analysis.inputHashes).some(([id,hash]) => store.entries.find(e => e.id === id)?.hash !== hash)) });
+  const auth = makeAuth({ password:actualPassword, secret:secret || randomBytes(32).toString('hex'), production });
+  const send = (res, status, data, headers = {}) => { res.writeHead(status, { 'Content-Type':'application/json; charset=utf-8', ...headers }); res.end(JSON.stringify(data)); };
+  async function json(req) {
+    if (!(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) throw new AppError('需要 application/json',415);
+    const chunks = []; let size = 0;
+    await new Promise((resolve, reject) => {
+      req.on('data', chunk => { size += chunk.length; if (size <= 5*1024*1024) chunks.push(chunk); });
+      req.on('end', resolve); req.on('error', reject);
+    });
+    if (size > 5*1024*1024) throw new AppError('JSON 请求超过5MB上限',413);
+    try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new AppError('JSON 格式无效'); }
+  }
+  const server = http.createServer(async (req,res) => {
+    res.setHeader('Cache-Control','no-store'); res.setHeader('X-Content-Type-Options','nosniff'); res.setHeader('Referrer-Policy','no-referrer'); res.setHeader('X-Frame-Options','DENY'); res.setHeader('X-Robots-Tag','noindex, nofollow');
+    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    try {
+      const url = new URL(req.url,'http://localhost'); let path = url.pathname;
+      if (basePath && (path === basePath || path.startsWith(`${basePath}/`))) path = path.slice(basePath.length) || '/';
+      if (path === '/api' || path.startsWith('/api/')) {
+        if (!['GET','POST','PUT'].includes(req.method)) throw new AppError('不支持的方法',405);
+        if (!['/api/session','/api/login'].includes(path) && !auth.authenticated(req)) throw new AppError('请先登录',401);
+        if (req.method !== 'GET') {
+          let origin; try { origin = new URL(req.headers.origin).origin; } catch { throw new AppError('写请求需要同源 Origin',403); }
+          const expected = options.origin ?? process.env.APP_ORIGIN ?? `${production ? 'https' : 'http'}://${req.headers.host}`;
+          if (origin !== expected) throw new AppError('不允许跨源写入',403);
+        }
+        if (path === '/api/session' && req.method === 'GET') return send(res,200,{ authenticated:auth.authenticated(req) });
+        if (path === '/api/login' && req.method === 'POST') { const body = await json(req); const result = auth.login(req,body?.password); return send(res,result.status,result.error ? { error:result.error } : { authenticated:true },result.cookie ? { 'Set-Cookie':result.cookie } : {}); }
+        if (path === '/api/logout' && req.method === 'POST') return send(res,200,{ authenticated:false },{ 'Set-Cookie':auth.logout(req) });
+        if (path === '/api/entries' && req.method === 'GET') return send(res,200,{ entries:store.entries });
+        if (path === '/api/entries' && req.method === 'POST') return send(res,201,{ entry:await store.add(await json(req)) });
+        if (/^\/api\/entries\/[^/]+$/.test(path) && req.method === 'PUT') return send(res,200,{ entry:await store.update(decodeURIComponent(path.split('/').pop()),await json(req)) });
+        if (path === '/api/import/preview' && req.method === 'POST') return send(res,200,store.preview(await json(req)));
+        if (path === '/api/import' && req.method === 'POST') return send(res,200,await store.import(await json(req)));
+        if (path === '/api/export' && req.method === 'GET') return send(res,200,{ version:1, exportedAt:new Date().toISOString(), entries:store.entries },{ 'Content-Disposition':'attachment; filename="library-export.json"' });
+        if (path === '/api/topics' && req.method === 'GET') return send(res,200,{ topics:store.topics() });
+        if (path === '/api/profile' && req.method === 'GET') return send(res,200,store.profile());
+        if (path === '/api/analysis' && req.method === 'GET') return send(res,200,analysisState());
+        if (path === '/api/analysis' && req.method === 'POST') {
+          if (!analysisEnabled) throw new AppError('尚未配置 AI 服务，原文不会发送至外部',503);
+          if (analyzing) throw new AppError('分析正在进行，请稍后查看',409);
+          const body = await json(req);
+          if (body?.consent !== true || !Array.isArray(body.entryIds) || !body.entryIds.length || body.entryIds.length > 30 || new Set(body.entryIds).size !== body.entryIds.length) throw new AppError('需要明确选择1至30篇原文并同意发送至配置的 AI 服务');
+          const selected = body.entryIds.map(id => store.entries.find(e => e.id === id));
+          if (selected.some(e => !e)) throw new AppError('所选原文不存在');
+          analyzing = true;
+          try {
+            const result = await analyzeEntries(structuredClone(selected),analysisConfig);
+            await mkdir(dirname(analysisFile),{recursive:true});
+            const temp = `${analysisFile}.tmp`; await writeFile(temp,JSON.stringify(result,null,2),{mode:0o600}); await rename(temp,analysisFile);
+            analysis = result; return send(res,200,analysisState());
+          } finally { analyzing = false; }
+        }
+        throw new AppError('API 不存在',404);
+      }
+      if (!['GET','HEAD'].includes(req.method) || !STATIC_FILES.has(path)) throw new AppError('文件不存在',404);
+      if (basePath && url.pathname === basePath) { res.writeHead(308,{ Location:`${basePath}/` }); return res.end(); }
+      const name = STATIC_FILES.get(path); let content;
+      try { content = await readFile(resolve(root,'public',name)); } catch (e) { if (e.code === 'ENOENT') throw new AppError('文件不存在',404); throw e; }
+      const extension = name.slice(name.lastIndexOf('.')); res.writeHead(200,{ 'Content-Type':MIME[extension] }); res.end(req.method === 'HEAD' ? undefined : content);
+    } catch (error) { if (res.headersSent) return res.end(); send(res,error instanceof AppError ? error.status : 500,{ error:error instanceof AppError ? error.message : '服务内部错误' }); }
+  });
+  server.requestTimeout = 15000; server.headersTimeout = 10000;
+  return { server, store, host, basePath };
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const app = await createApp(); const port = Number(process.env.PORT || 3000);
+  app.server.listen(port,app.host,() => console.log(`图书馆已启动：http://${app.host}:${port}${app.basePath}/`));
+}

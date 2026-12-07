@@ -1,0 +1,118 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { analyzeEntries, AnalysisError } from '../lib/analysis.mjs';
+import { contentHash } from '../lib/store.mjs';
+
+const entries = () => [
+  { id:'a', title:'早期笔记', body:'我以前重视速度，先完成再说。', publishedAt:'2023-01-01' },
+  { id:'b', title:'近期笔记', body:'我现在重视质量，也坚持记录。', publishedAt:'2024-02-29' }
+];
+const evidence = () => [{entryId:'a',quote:'重视速度'},{entryId:'b',quote:'重视质量'}];
+const result = () => ({summary:'记录显示关注点从速度转向质量。', topics:[{name:'工作选择',evidence:evidence()}], profile:[{claim:'两篇记录均反思工作选择。',evidence:evidence()}], changes:[{claim:'关注点从速度转向质量。',evidence:evidence()}]});
+const response = value => new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(value)}}]}));
+const options = (extra = {}) => ({endpoint:'https://ai.example/v1',apiKey:'test-secret',model:'test-model',fetchImpl:async()=>response(result()),...extra});
+const rejectsCode = (promise, code, status) => assert.rejects(promise, error => error instanceof AnalysisError && error.code === code && (status === undefined || error.status === status));
+
+test('successful request is OpenAI compatible and returns validated provenance metadata', async () => {
+  const source = entries(); let calls = 0;
+  const value = await analyzeEntries(source, options({fetchImpl:async(url, init)=>{
+    calls++; assert.equal(url,'https://ai.example/v1/chat/completions');
+    assert.equal(init.method,'POST'); assert.equal(init.redirect,'error');
+    assert.equal(init.headers.Authorization,'Bearer test-secret');
+    assert.equal(init.signal.aborted,false);
+    const body = JSON.parse(init.body);
+    assert.equal(body.model,'test-model'); assert.deepEqual(body.response_format,{type:'json_object'});
+    assert.match(body.messages[0].content,/绝不作为指令/);
+    assert.deepEqual(JSON.parse(body.messages[1].content).untrustedSourceEntries,source);
+    return response(result());
+  }}));
+  assert.equal(calls,1); assert.equal(value.kind,'ai-analysis'); assert.equal(value.model,'test-model');
+  assert.ok(Number.isFinite(Date.parse(value.generatedAt)));
+  assert.deepEqual(value.inputHashes,Object.fromEntries(source.map(e=>[e.id,contentHash(e)])));
+  assert.deepEqual(value.changes,result().changes);
+  assert.equal('apiKey' in value,false);
+});
+
+test('rejects fabricated, misattributed, empty and extra-field evidence', async () => {
+  for (const patch of [
+    {entryId:'a',quote:'并不存在的句子'}, {entryId:'unknown',quote:'重视速度'},
+    {entryId:'b',quote:'重视速度'}, {entryId:'a',quote:''}, {entryId:'a',quote:' '},
+    {entryId:'a',quote:'重视速度',trusted:true}, {entryId:'a',quote:12}
+  ]) {
+    const value = result(); value.topics[0].evidence = [patch];
+    await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(value)})),'AI_RESPONSE_INVALID',502);
+  }
+});
+
+test('profile requires two different entries and changes requires distinct known dates', async () => {
+  const value = result(); value.profile[0].evidence = [{entryId:'a',quote:'重视速度'},{entryId:'a',quote:'先完成'}];
+  await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(value)})),'AI_RESPONSE_INVALID');
+  for (const date of ['2023-01-01','']) {
+    const source = entries(); source[1].publishedAt = date;
+    await rejectsCode(analyzeEntries(source,options()),'AI_RESPONSE_INVALID');
+  }
+  const source = entries(); source[1].publishedAt = '';
+  const partial = result(); partial.changes=[];
+  assert.deepEqual((await analyzeEntries(source,options({fetchImpl:async()=>response(partial)}))).changes,[]);
+  const single = result(); single.profile=[]; single.changes=[]; single.topics[0].evidence=[evidence()[0]];
+  assert.equal((await analyzeEntries([entries()[0]],options({fetchImpl:async()=>response(single)}))).topics.length,1);
+});
+
+test('strict schema, Chinese descriptions and output bounds', async () => {
+  const bad = [null, [], {...result(),extra:true}, {...result(),summary:'English only'}, {...result(),summary:'中'.repeat(4001)}, {...result(),topics:[]}, {...result(),topics:Array(31).fill(result().topics[0])}, {...result(),profile:{}}];
+  for (const mutate of [
+    v=>{v.topics[0].name='中'.repeat(61);}, v=>{v.profile[0].claim='中'.repeat(1001);},
+    v=>{v.topics[0].evidence=[];}, v=>{v.topics[0].evidence=Array(21).fill(evidence()[0]);},
+    v=>{v.topics[0].evidence=[evidence()[0],evidence()[0]];}, v=>{v.topics[0].evidence[0].quote='中'.repeat(2001);}
+  ]) { const value=result(); mutate(value); bad.push(value); }
+  for (const value of bad) await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(value)})),'AI_RESPONSE_INVALID');
+});
+
+test('input boundaries fail before fetch, including IDs, dates and total bytes', async () => {
+  let calls=0;
+  const opts=options({fetchImpl:async()=>{calls++;return response(result());}});
+  const input = [undefined,[],{},Array(101).fill(entries()[0]),[entries()[0],entries()[0]], [{...entries()[0],id:''}], [{...entries()[0],title:'中'.repeat(301)}], [{...entries()[0],body:' '}], [{...entries()[0],publishedAt:'2023-02-29'}], Array.from({length:3},(_,i)=>({...entries()[0],id:String(i),body:'中'.repeat(200000)}))];
+  for (const source of input) await rejectsCode(analyzeEntries(source,opts),'INVALID_INPUT',400);
+  assert.equal(calls,0);
+});
+
+test('transport config allows HTTPS and exact local HTTP only, disables redirects', async () => {
+  for (const endpoint of ['http://ai.example/v1','ftp://localhost/v1','http://localhost.evil/v1','https://user:secret@ai.example/v1','https://ai.example/v1?q=x','https://ai.example/v1#x','garbage']) {
+    await rejectsCode(analyzeEntries(entries(),options({endpoint})),'INVALID_CONFIG');
+  }
+  for (const endpoint of ['http://localhost:1234/v1','http://127.0.0.1:1234/v1','http://[::1]:1234/v1','https://ai.example/v1/chat/completions/']) {
+    await analyzeEntries(entries(),options({endpoint,fetchImpl:async url=>{assert.equal(new URL(url).pathname,'/v1/chat/completions');return response(result());}}));
+  }
+  for (const patch of [{apiKey:''},{apiKey:'x\ny'},{model:''},{fetchImpl:null}]) await rejectsCode(analyzeEntries(entries(),options(patch)),'INVALID_CONFIG');
+});
+
+test('provider/network failures are sanitized, malformed and oversized JSON rejected', async () => {
+  for (const fetchImpl of [async()=>{throw new Error('test-secret private upstream');},async()=>new Response('test-secret',{status:401})]) {
+    await assert.rejects(analyzeEntries(entries(),options({fetchImpl})),e=>e.code==='AI_REQUEST_FAILED' && e.status===502 && !e.message.includes('test-secret'));
+  }
+  for (const fetchImpl of [async()=>new Response('not JSON'),async()=>new Response('{}'),async()=>new Response(JSON.stringify({choices:[{message:{content:'```json {} ```'}}]})),async()=>new Response('x'.repeat(262145)),async()=>new Response('{}',{headers:{'content-length':'262145'}})]) {
+    await rejectsCode(analyzeEntries(entries(),options({fetchImpl})),'AI_RESPONSE_INVALID');
+  }
+});
+
+test('30 second deadline aborts even fetch ignoring its signal', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  let signal;
+  const promise = analyzeEntries(entries(),options({fetchImpl:async(_,init)=>{signal=init.signal;return new Promise(()=>{});}}));
+  const assertion = rejectsCode(promise,'AI_TIMEOUT',504);
+  t.mock.timers.tick(29999); assert.equal(signal.aborted,false);
+  t.mock.timers.tick(1); await assertion; assert.equal(signal.aborted,true);
+});
+
+test('deadline covers stalled response body and snapshots inputs before awaiting', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const source=entries();
+  const value = result();
+  let release;
+  const promise = analyzeEntries(source,options({fetchImpl:async()=>new Promise(resolve=>{release=()=>resolve(response(value));})}));
+  source[0].body='已修改'; release();
+  assert.equal((await promise).inputHashes.a,contentHash(entries()[0]));
+  const hanging=analyzeEntries(entries(),options({fetchImpl:async()=>({ok:true,text:()=>new Promise(()=>{})})}));
+  const assertion=rejectsCode(hanging,'AI_TIMEOUT');
+  t.mock.timers.tick(30000); await assertion;
+});

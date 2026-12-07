@@ -1,2 +1,68 @@
-# Personal-Library-of-Thoughts
-Welcome! This is the personal site/app recording my thoughts in a chronological order, meanwhile formulating a systematic perception of me as a being--basically a dynamic collection of thoughts.
+# Personal Library of Thoughts · 思想藏书室
+
+私人思想档案应用。当前首版支持所有者登录、原文录入与修订、JSON 导入预览和去重、全文筛选、主题浏览、时间线、带引用的主题统计及备份导出。无第三方运行依赖。
+
+完整分期方案见 [PLAN.md](PLAN.md)。尚未接入微信自动抓取、OCR、主站部署。AI 模块可配置启用，但尚未使用真实服务与个人文章验收；未配置时仅显示主题统计。
+
+## 本地运行
+
+需要 Node.js 22 或更新版本。
+
+```sh
+npm start
+```
+
+访问 http://127.0.0.1:3000/library/ 。未配置密码时，启动终端会显示本次生成的随机密码；它不会写进仓库。重启后临时密码与登录会话失效。不要分享启动日志。
+
+可通过进程环境配置 `OWNER_PASSWORD` 和 `SESSION_SECRET`（长随机字符串）。应用不会自动读取 `.env`；可使用自己的环境管理器或 `node --env-file=.env server.mjs`。不要在聊天或提交中放入实际凭据。
+
+```sh
+npm test
+```
+
+## 数据导入
+
+在“导入与备份”中选择 JSON 文件或粘贴数组，点击检查预览，再确认导入。
+
+```json
+[
+  {
+    "title": "格式示例，非作者真实文章",
+    "body": "在这里放入完整原文。",
+    "sourceType": "moments",
+    "sourceUrl": "",
+    "publishedAt": "2024-05-01",
+    "topics": ["自我与成长", "选择与行动"]
+  }
+]
+```
+
+`sourceType` 可选 `wechat`（公众号）、`moments`（朋友圈）、`note`（手记）。日期未知时传空字符串。每批最多 500 条且请求不超过 5 MiB。正文相同或来源 URL 相同会被视为重复；格式错误时整批不写入。正文按纯文本呈现，不执行 HTML。
+
+数据默认保存在 `data/library.json`，已由 Git 忽略。文件以原子替换方式保存，每次编辑保留旧版本。单进程运行，勿让多个实例同时写同一文件。当前无磁盘加密，请使用受保护的本机账户或加密磁盘。
+
+导出会含完整原文和修订历史。将完整导出对象导入空库时，会保留条目 ID、时间戳与修订历史；测试已验证往返一致。仅导入其中的 entries 数组会作为普通新材料处理，不保留身份和历史。单批仍受 500 条及 5 MiB 限制，超过限制的库需直接备份数据文件；当前界面尚不支持大型备份分片恢复。请保留独立原始备份。
+
+## 部署与主站接入
+
+默认 `HOST=127.0.0.1`、`PORT=3000`、`BASE_PATH=/library`。监听非本机地址必须同时设置 `OWNER_PASSWORD` 与 `SESSION_SECRET`。生产部署另设 `NODE_ENV=production`，确保反向代理 HTTPS；生产 cookie 为 Secure，无法用于普通 HTTP 登录。`APP_ORIGIN` 必须设为真实站点 origin（如 `https://your-domain.example`，不含路径），写操作拒绝不同 Origin。
+
+把主站 `/library/` 代理至该进程并保留路径即可；应用不需要主站导航入口。服务进程和数据文件都应位于可信环境，持久化数据目录，设置离线备份。仅静态 GitHub Pages 无法运行此服务；如主站为 Pages，需选择有服务端能力的托管及域名路由方案后再集成。
+
+所有内容 API（包括导出、主题、统计）都在服务端检查会话。静态资源只允许显式白名单；数据文件不通过静态目录提供。响应设置 no-store、noindex 和 CSP。登录有频率限制，写请求需同源 Origin。此版本为单所有者口令认证，未实现多用户或密码找回。
+
+## 尚待完成
+
+- 核实主站地址、代码仓库与可用部署服务，完成同域接入。
+- 接收公众号标识/文章链接与朋友圈材料，导入真实历史。
+- 主题层级与修改、附件/OCR、人工批注、跨时间观点比较。
+- 真实 AI 服务验收、分析多版本保存与人工审核。
+
+## 可选 AI 分析
+
+在服务端设置 `AI_ENDPOINT`（OpenAI 兼容服务的 base URL 或 chat/completions URL）、`AI_API_KEY`、`AI_MODEL` 后启用。凭据仅留在服务端。画像页需选择 1–30 篇原文并勾选同意发送，才会请求外部服务。所有观察均作为未经人工确认的推断展示，原文引用必须逐字匹配；画像至少引用两篇，思想变化至少引用两个不同日期的原文。引用存在并不能证明推断正确，需要人工阅读核对。
+
+最新分析保存在被 Git 忽略的 `data/analysis.json`。源文内容变化会标记结果过期；新增文章不会自动重跑。当前只保留最新一次结果，备份分析需单独复制该文件。摘要与归类质量尚未用真实模型验证。
+- 正式生产环境的浏览器验收、备份恢复及运维配置。
+
+真实文本与分析结果不要提交到公开 GitHub 仓库。隐藏入口并不等于访问控制。
