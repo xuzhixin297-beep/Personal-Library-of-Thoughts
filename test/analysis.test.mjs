@@ -33,37 +33,53 @@ test('successful request is OpenAI compatible and returns validated provenance m
   assert.equal('apiKey' in value,false);
 });
 
-test('rejects fabricated, misattributed, empty and extra-field evidence', async () => {
+test('rejects fabricated, misattributed, empty and non-string evidence', async () => {
   for (const patch of [
     {entryId:'a',quote:'并不存在的句子'}, {entryId:'unknown',quote:'重视速度'},
     {entryId:'b',quote:'重视速度'}, {entryId:'a',quote:''}, {entryId:'a',quote:' '},
-    {entryId:'a',quote:'重视速度',trusted:true}, {entryId:'a',quote:12}
+    {entryId:'a',quote:12}
   ]) {
     const value = result(); value.topics[0].evidence = [patch];
     await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(value)})),'AI_RESPONSE_INVALID',502);
   }
 });
 
-test('profile requires two different entries and changes requires distinct known dates', async () => {
+test('drops fabricated/misattributed/duplicate evidence and strips extra fields while a topic survives', async () => {
+  const value = result();
+  value.topics[0].evidence = [
+    {entryId:'a',quote:'重视速度'},
+    {entryId:'a',quote:'并不存在的句子'},
+    {entryId:'unknown',quote:'重视速度'},
+    {entryId:'a',quote:'重视速度'},
+    {entryId:'b',quote:'重视质量',publishedAt:'2024-02-29'}
+  ];
+  const out = await analyzeEntries(entries(),options({fetchImpl:async()=>response(value)}));
+  assert.equal(out.topics.length,1);
+  assert.deepEqual(out.topics[0].evidence,[{entryId:'a',quote:'重视速度'},{entryId:'b',quote:'重视质量'}]);
+});
+
+test('drops profile claims with one entry and changes claims without two dates, but rejects an empty topic set', async () => {
   const value = result(); value.profile[0].evidence = [{entryId:'a',quote:'重视速度'},{entryId:'a',quote:'先完成'}];
-  await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(value)})),'AI_RESPONSE_INVALID');
+  assert.deepEqual((await analyzeEntries(entries(),options({fetchImpl:async()=>response(value)}))).profile,[]);
   for (const date of ['2023-01-01','']) {
     const source = entries(); source[1].publishedAt = date;
-    await rejectsCode(analyzeEntries(source,options()),'AI_RESPONSE_INVALID');
+    assert.deepEqual((await analyzeEntries(source,options())).changes,[]);
   }
   const source = entries(); source[1].publishedAt = '';
   const partial = result(); partial.changes=[];
   assert.deepEqual((await analyzeEntries(source,options({fetchImpl:async()=>response(partial)}))).changes,[]);
   const single = result(); single.profile=[]; single.changes=[]; single.topics[0].evidence=[evidence()[0]];
   assert.equal((await analyzeEntries([entries()[0]],options({fetchImpl:async()=>response(single)}))).topics.length,1);
+  const none = result(); none.topics[0].evidence=[{entryId:'a',quote:'并不存在的句子'}];
+  await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(none)})),'AI_RESPONSE_INVALID',502);
 });
 
 test('strict schema, Chinese descriptions and output bounds', async () => {
-  const bad = [null, [], {...result(),extra:true}, {...result(),summary:'English only'}, {...result(),summary:'中'.repeat(4001)}, {...result(),topics:[]}, {...result(),topics:Array(31).fill(result().topics[0])}, {...result(),profile:{}}];
+  const bad = [null, [], {...result(),summary:'English only'}, {...result(),summary:'中'.repeat(4001)}, {...result(),topics:[]}, {...result(),topics:Array(31).fill(result().topics[0])}, {...result(),profile:{}}];
   for (const mutate of [
     v=>{v.topics[0].name='中'.repeat(61);}, v=>{v.profile[0].claim='中'.repeat(1001);},
     v=>{v.topics[0].evidence=[];}, v=>{v.topics[0].evidence=Array(21).fill(evidence()[0]);},
-    v=>{v.topics[0].evidence=[evidence()[0],evidence()[0]];}, v=>{v.topics[0].evidence[0].quote='中'.repeat(2001);}
+    v=>{v.topics[0].evidence=[{entryId:'a',quote:'中'.repeat(2001)}];}
   ]) { const value=result(); mutate(value); bad.push(value); }
   for (const value of bad) await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(value)})),'AI_RESPONSE_INVALID');
 });
