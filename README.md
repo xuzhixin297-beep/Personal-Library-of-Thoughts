@@ -7,7 +7,7 @@
 ## 当前接入状态
 
 - 本地模式：原有密码登录与JSON存储，支持修订、导入、备份和可选AI。
-- 云端模式：显式 `createApp({supabase: ...})` 启用，目前仅API会话核验、分页列表、单篇读取和新建；现有页面明确显示未接入云端界面。参见 [HTTP接口](docs/supabase-http.md)。
+- 云端模式：设置 `LIBRARY_MODE=supabase`、`SUPABASE_URL`、`SUPABASE_PUBLISHABLE_KEY` 显式启用。已有邮箱密码登录、分页阅读与新建界面；仅页面内存保存访问令牌，刷新需重新登录。尚未支持云端修订、导入、备份或分析。参见 [云端界面](docs/cloud-ui.md) 与 [HTTP接口](docs/supabase-http.md)。
 - Supabase权限：隔离PostgreSQL16的RLS测试通过，真实项目尚未部署验收。参见 [设置与验证](docs/supabase-setup.md)。
 - 微信：仅有采集状态机与本机截图/OCR工具，未接通真实自动浏览。参见 [开源调研](docs/wechat-open-source-research.md) 和 [采集契约](docs/capture-contract.md)。
 - 主站：GitHub Pages无法直接运行Node；尚未增加主站入口或上线私密服务。参见 [部署边界](docs/deployment.md)。
