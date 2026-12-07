@@ -7,10 +7,10 @@
 ## 当前接入状态
 
 - 本地模式：原有密码登录与JSON存储，支持修订、导入、备份和可选AI。
-- 云端模式：设置 `LIBRARY_MODE=supabase`、`SUPABASE_URL`、`SUPABASE_PUBLISHABLE_KEY` 显式启用。已有邮箱密码登录、分页阅读与新建界面；仅页面内存保存访问令牌，刷新需重新登录。尚未支持云端修订、导入、备份或分析。参见 [云端界面](docs/cloud-ui.md) 与 [HTTP接口](docs/supabase-http.md)。
+- 云端模式：设置 `LIBRARY_MODE=supabase`、`SUPABASE_URL`、`SUPABASE_PUBLISHABLE_KEY` 显式启用。已有邮箱密码登录、分页阅读、新建与带修订历史的编辑；仅页面内存保存访问令牌，刷新需重新登录。尚未支持云端导入、备份或分析。参见 [云端界面](docs/cloud-ui.md) 与 [HTTP接口](docs/supabase-http.md)。
 - Supabase权限：隔离PostgreSQL16的RLS测试通过，真实项目尚未部署验收。参见 [设置与验证](docs/supabase-setup.md)。
 - 微信：仅有采集状态机与本机截图/OCR工具，未接通真实自动浏览。参见 [开源调研](docs/wechat-open-source-research.md) 和 [采集契约](docs/capture-contract.md)。
-- 主站：GitHub Pages无法直接运行Node；尚未增加主站入口或上线私密服务。参见 [部署边界](docs/deployment.md)。
+- 主站：已核实为 Astro 静态 GitHub Pages，无 Node 运行时。集成决策为独立 Node 服务置于隐藏 URL，主站零改动、不加导航入口。参见 [主站集成](docs/main-site-integration.md) 与 [部署边界](docs/deployment.md)。
 
 ## 本地运行
 
@@ -61,7 +61,7 @@ npm test
 
 ## 尚待完成
 
-- 核实主站地址、代码仓库与可用部署服务，完成同域接入。
+- 核实主站地址、代码仓库与可用部署服务，完成同域接入（地址与仓库已核实，部署路径与隐私边界见 [主站集成](docs/main-site-integration.md)）。
 - 接收公众号标识/文章链接与朋友圈材料，导入真实历史。
 - 主题层级与修改、附件/OCR、人工批注、跨时间观点比较。
 - 真实 AI 服务验收、分析多版本保存与人工审核。
