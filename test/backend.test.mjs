@@ -103,6 +103,32 @@ test('profile evolution groups topics by year, excludes undated, orders by recen
   assert.equal(evolution[1].total, 1);
   assert.deepEqual(store.profile().evolution.map(t => t.name), ['存在与意识','性别与关系']);
 });
+test('renameTopic renames and merges topics, deduplicating within entries, with revisions', async t => {
+  const f = await fixture(t); await f.login();
+  await f.request('import','POST',{entries:[
+    entry({title:'一',body:'第一篇原文',topics:['成长','记录']}),
+    entry({title:'二',body:'第二篇原文',topics:['成长']}),
+    entry({title:'三',body:'第三篇原文',topics:['存在与意识']}),
+    entry({title:'四',body:'第四篇原文',topics:['成长','存在与意识']}),
+  ]});
+  let r = await (await f.request('topics/rename','POST',{from:'成长',to:'自我与成长'})).json();
+  assert.equal(r.affected, 3);
+  assert.deepEqual(f.store.entries[0].topics, ['自我与成长','记录']);
+  assert.deepEqual(f.store.entries[3].topics, ['自我与成长','存在与意识']);
+  assert.equal(f.store.entries[0].revisions.length, 1);
+  assert.deepEqual(f.store.entries[0].revisions[0].topics, ['成长','记录']);
+  r = await (await f.request('topics/rename','POST',{from:'自我与成长',to:'存在与意识'})).json();
+  assert.equal(r.affected, 3);
+  assert.deepEqual(f.store.entries[0].topics, ['存在与意识','记录']);
+  assert.deepEqual(f.store.entries[1].topics, ['存在与意识']);
+  assert.deepEqual(f.store.entries[2].topics, ['存在与意识']);
+  assert.deepEqual(f.store.entries[3].topics, ['存在与意识']);
+  assert.equal(f.store.entries[2].revisions.length, 0);
+  r = await (await f.request('topics/rename','POST',{from:'不存在',to:'某某'})).json();
+  assert.equal(r.affected, 0);
+  assert.equal((await f.request('topics/rename','POST',{from:'成长',to:''})).status, 400);
+  assert.equal((await f.request('topics/rename','POST',{from:'成长',to:'成长'})).status, 400);
+});
 test('batch and byte bounds, static file isolation and prefix routing', async t => {
   const f = await fixture(t); await f.login();
   assert.equal((await f.request('import','POST',{entries:Array.from({length:501},()=>entry())})).status,400);

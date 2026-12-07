@@ -125,6 +125,7 @@ export async function createApp(options = {}) {
         if (path === '/api/import' && req.method === 'POST') return send(res,200,await store.import(await json(req)));
         if (path === '/api/export' && req.method === 'GET') return send(res,200,{ version:1, exportedAt:new Date().toISOString(), entries:store.entries },{ 'Content-Disposition':'attachment; filename="library-export.json"' });
         if (path === '/api/topics' && req.method === 'GET') return send(res,200,{ topics:store.topics() });
+        if (path === '/api/topics/rename' && req.method === 'POST') { const body = await json(req); return send(res,200,await store.renameTopic(body?.from, body?.to)); }
         if (path === '/api/profile' && req.method === 'GET') return send(res,200,store.profile());
         if (path === '/api/analysis' && req.method === 'GET') return send(res,200,analysisState());
         if (path === '/api/analysis' && req.method === 'POST') {
