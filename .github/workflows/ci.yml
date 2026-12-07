@@ -53,3 +53,16 @@ jobs:
       - run: node --check public/app.js
       - name: Build production image
         run: docker build --tag thought-library:ci .
+      - name: Verify container startup and anonymous boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          if docker run --rm thought-library:ci; then
+            echo '::error::Container started without required credentials'
+            exit 1
+          fi
+          trap 'docker rm -f library-ci >/dev/null 2>&1 || true' EXIT
+          docker run -d --name library-ci -p 127.0.0.1:3099:3000 -e OWNER_PASSWORD=ci-only-password -e SESSION_SECRET=ci-only-session-secret thought-library:ci
+          curl --retry 10 --retry-connrefused --retry-delay 1 --fail http://127.0.0.1:3099/library/api/session
+          test "$(curl --silent --output /tmp/anonymous.json --write-out '%{http_code}' http://127.0.0.1:3099/library/api/entries)" = 401
+          test "$(docker exec library-ci id -u)" != 0
