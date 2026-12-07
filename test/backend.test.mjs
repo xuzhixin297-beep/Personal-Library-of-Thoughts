@@ -85,6 +85,24 @@ test('preview is read-only, import atomic and deduplicated, revisions persist an
   await restored.import(exported);
   assert.deepEqual(restored.entries,exported.entries);
 });
+test('profile evolution groups topics by year, excludes undated, orders by recency', async () => {
+  const store = new LibraryStore('unused.json');
+  const make = (id, body, publishedAt, topics) => ({ id, title:id, body, sourceType:'note', sourceUrl:'', publishedAt, topics, hash:'h'+id, importedAt:'2020-01-01T00:00:00.000Z', updatedAt:'2020-01-01T00:00:00.000Z', revisions:[] });
+  store.entries = [
+    make('a','甲','2022-03-01',['存在与意识']), make('b','乙','2022-06-01',['存在与意识']), make('c','丙','2024-01-01',['存在与意识']),
+    make('d','丁','2024-02-01',['性别与关系']), make('e','戊','',['无日期主题']),
+  ];
+  const evolution = store.evolution();
+  assert.equal(evolution.length, 2);
+  assert.equal(evolution[0].name, '存在与意识');
+  assert.equal(evolution[0].firstYear, '2022');
+  assert.equal(evolution[0].lastYear, '2024');
+  assert.equal(evolution[0].total, 3);
+  assert.deepEqual(evolution[0].years, [{year:'2022',count:2},{year:'2024',count:1}]);
+  assert.equal(evolution[1].name, '性别与关系');
+  assert.equal(evolution[1].total, 1);
+  assert.deepEqual(store.profile().evolution.map(t => t.name), ['存在与意识','性别与关系']);
+});
 test('batch and byte bounds, static file isolation and prefix routing', async t => {
   const f = await fixture(t); await f.login();
   assert.equal((await f.request('import','POST',{entries:Array.from({length:501},()=>entry())})).status,400);
