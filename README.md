@@ -22,7 +22,7 @@ npm start
 
 访问 http://127.0.0.1:3000/library/ 。未配置密码时，启动终端会显示本次生成的随机密码；它不会写进仓库。重启后临时密码与登录会话失效。不要分享启动日志。
 
-可通过进程环境配置 `OWNER_PASSWORD` 和 `SESSION_SECRET`（长随机字符串）。应用不会自动读取 `.env`；可使用自己的环境管理器或 `node --env-file=.env server.mjs`。不要在聊天或提交中放入实际凭据。
+可通过进程环境配置 `OWNER_PASSWORD` 和 `SESSION_SECRET`（长随机字符串）。应用不会自动读取 `.env`；可使用自己的环境管理器或 `node --env-file=.env server.mjs`。仓库提供 [`.env.example`](.env.example) 模板，复制为 `.env` 后填写即可（`.env` 已被 Git 忽略）。不要在聊天或提交中放入实际凭据。
 
 ```sh
 npm test
@@ -68,7 +68,7 @@ npm test
 
 ## 可选 AI 分析
 
-在服务端设置 `AI_ENDPOINT`（OpenAI 兼容服务的 base URL 或 chat/completions URL）、`AI_API_KEY`、`AI_MODEL` 后启用。凭据仅留在服务端。画像页需选择 1–30 篇原文并勾选同意发送，才会请求外部服务。所有观察均作为未经人工确认的推断展示，原文引用必须逐字匹配；画像至少引用两篇，思想变化至少引用两个不同日期的原文。引用存在并不能证明推断正确，需要人工阅读核对。
+在服务端设置 `AI_ENDPOINT`（OpenAI 兼容服务的 base URL 或 chat/completions URL）、`AI_API_KEY`、`AI_MODEL` 后启用。DeepSeek 示例：`AI_ENDPOINT=https://api.deepseek.com/v1`、`AI_MODEL=deepseek-chat`（不要用 `deepseek-reasoner`，它不支持本程序所需的 JSON 输出模式）。凭据仅留在服务端。画像页需选择 1–30 篇原文并勾选同意发送，才会请求外部服务。所有观察均作为未经人工确认的推断展示，原文引用必须逐字匹配；画像至少引用两篇，思想变化至少引用两个不同日期的原文。引用存在并不能证明推断正确，需要人工阅读核对。
 
 最新分析保存在被 Git 忽略的 `data/analysis.json`。源文内容变化会标记结果过期；新增文章不会自动重跑。当前只保留最新一次结果，备份分析需单独复制该文件。摘要与归类质量尚未用真实模型验证。
 - 正式生产环境的浏览器验收、备份恢复及运维配置。
