@@ -19,7 +19,7 @@ export async function createApp(options = {}) {
   const production = options.production ?? process.env.NODE_ENV === 'production';
   const basePath = (options.basePath ?? process.env.BASE_PATH ?? '/library').replace(/\/$/,'');
   if (basePath && !/^\/[a-zA-Z0-9_/-]+$/.test(basePath)) throw new Error('BASE_PATH 无效');
-  const store = await new LibraryStore(options.dataFile ?? resolve(root,'data/library.json')).load();
+  const store = await new LibraryStore(options.dataFile ?? process.env.DATA_FILE ?? resolve(root,'data/library.json')).load();
   const analysisFile = resolve(dirname(store.file), 'analysis.json');
   let analysis = null, analyzing = false;
   try { analysis = JSON.parse(await readFile(analysisFile, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
