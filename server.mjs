@@ -9,6 +9,7 @@ import { isLoopback, makeAuth } from './lib/auth.mjs';
 import { createSupabaseAuthVerifier, SupabaseAuthError } from './lib/supabase-auth.mjs';
 import { createSupabaseClient, SupabaseAdapterError } from './lib/supabase-client.mjs';
 import { runtimeOptions } from './lib/runtime-config.mjs';
+import { createSupabaseLogin } from './lib/supabase-login.mjs';
 const root = dirname(fileURLToPath(import.meta.url));
 const STATIC_FILES = new Map([['/','index.html'], ['/index.html','index.html'], ['/app.js','app.js'], ['/style.css','style.css'], ['/favicon.svg','favicon.svg']]);
 const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.svg':'image/svg+xml' };
@@ -19,6 +20,13 @@ export async function createApp(options = {}) {
   const supabase = options.supabase === undefined ? null : createSupabaseAuthVerifier(options.supabase);
   // Snapshot the explicit configuration; requests never switch persistence sources.
   const supabaseConfig = supabase ? { ...options.supabase } : null;
+  const cloudLogin = supabase ? createSupabaseLogin(supabaseConfig) : null;
+  const cloudAttempts = new Map();
+  function checkOrigin(req) {
+    let origin; try { origin = new URL(req.headers.origin).origin; } catch { throw new AppError('写请求需要同源 Origin',403); }
+    const expected = options.origin ?? process.env.APP_ORIGIN ?? `${production ? 'https' : 'http'}://${req.headers.host}`;
+    if (origin !== expected) throw new AppError('不允许跨源写入',403);
+  }
   if (!supabase && !isLoopback(host) && (!password || !secret)) throw new Error('非 loopback 绑定必须配置 OWNER_PASSWORD 和 SESSION_SECRET');
   const actualPassword = supabase ? null : password || randomBytes(24).toString('base64url');
   if (!supabase && !password) (options.log ?? console.log)(`本次启动的图书馆密码：${actualPassword}`);
@@ -54,6 +62,21 @@ export async function createApp(options = {}) {
       if (basePath && (path === basePath || path.startsWith(`${basePath}/`))) path = path.slice(basePath.length) || '/';
       if (path === '/api' || path.startsWith('/api/')) {
         if (supabase) {
+          if (path === '/api/cloud-login' && req.method === 'POST') {
+            checkOrigin(req);
+            const now = Date.now();
+            for (const [key, attempt] of cloudAttempts) if (attempt.until <= now) cloudAttempts.delete(key);
+            const address = req.socket.remoteAddress;
+            const attempt = cloudAttempts.get(address) ?? { count:0, until:now + 15*60*1000 };
+            cloudAttempts.set(address, attempt);
+            if (attempt.count >= 10) return send(res,429,{ error:'登录未完成，请稍后重试' });
+            attempt.count++;
+            try { return send(res,200,await cloudLogin(await json(req))); }
+            catch (error) {
+              const status = error instanceof SupabaseAuthError ? error.code === 'timeout' ? 504 : ['invalid_token','unauthorized'].includes(error.code) ? 401 : error.code === 'invalid_input' ? 400 : 502 : error instanceof AppError ? error.status : 502;
+              return send(res,status,{ error:'登录未完成，请检查凭据或稍后重试' });
+            }
+          }
           const session = path === '/api/session' && req.method === 'GET';
           const authorization = req.headers.authorization;
           if (!authorization && session) return send(res,200,{ authenticated:false, mode:'supabase' });
