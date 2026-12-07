@@ -5,6 +5,31 @@ on:
 permissions:
   contents: read
 jobs:
+  database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-test-only
+          POSTGRES_DB: library_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGPASSWORD: ci-test-only
+      PGHOST: localhost
+      PGUSER: postgres
+      PGDATABASE: library_test
+    steps:
+      - uses: actions/checkout@v4
+      - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/bootstrap.sql
+      - run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/202612070001_private_library.sql
+      - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/private_library.sql
   test:
     runs-on: ubuntu-latest
     steps:
