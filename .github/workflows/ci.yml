@@ -29,7 +29,19 @@ jobs:
       - uses: actions/checkout@v4
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/bootstrap.sql
       - run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/202612070001_private_library.sql
-      - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/private_library.sql
+      - name: Verify private library permissions
+        shell: bash
+        run: |
+          set -o pipefail
+          psql -v ON_ERROR_STOP=1 -f supabase/tests/private_library.sql 2>&1 | tee /tmp/library-permissions.log || {
+            python3 - <<'PY'
+          from pathlib import Path
+          for line in Path('/tmp/library-permissions.log').read_text().splitlines():
+              if 'ERROR:' in line or 'CONTEXT:' in line:
+                  print('::error::' + line.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+          PY
+            exit 1
+          }
   test:
     runs-on: ubuntu-latest
     steps:
