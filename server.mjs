@@ -6,6 +6,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { AppError, LibraryStore } from './lib/store.mjs';
 import { isLoopback, makeAuth } from './lib/auth.mjs';
+import { createSupabaseAuthVerifier, SupabaseAuthError } from './lib/supabase-auth.mjs';
+import { createSupabaseClient, SupabaseAdapterError } from './lib/supabase-client.mjs';
 const root = dirname(fileURLToPath(import.meta.url));
 const STATIC_FILES = new Map([['/','index.html'], ['/index.html','index.html'], ['/app.js','app.js'], ['/style.css','style.css'], ['/favicon.svg','favicon.svg']]);
 const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.svg':'image/svg+xml' };
@@ -13,20 +15,25 @@ export async function createApp(options = {}) {
   const host = options.host ?? process.env.HOST ?? '127.0.0.1';
   const password = options.password ?? process.env.OWNER_PASSWORD;
   const secret = options.secret ?? process.env.SESSION_SECRET;
-  if (!isLoopback(host) && (!password || !secret)) throw new Error('非 loopback 绑定必须配置 OWNER_PASSWORD 和 SESSION_SECRET');
-  const actualPassword = password || randomBytes(24).toString('base64url');
-  if (!password) (options.log ?? console.log)(`本次启动的图书馆密码：${actualPassword}`);
+  const supabase = options.supabase === undefined ? null : createSupabaseAuthVerifier(options.supabase);
+  // Snapshot the explicit configuration; requests never switch persistence sources.
+  const supabaseConfig = supabase ? { ...options.supabase } : null;
+  if (!supabase && !isLoopback(host) && (!password || !secret)) throw new Error('非 loopback 绑定必须配置 OWNER_PASSWORD 和 SESSION_SECRET');
+  const actualPassword = supabase ? null : password || randomBytes(24).toString('base64url');
+  if (!supabase && !password) (options.log ?? console.log)(`本次启动的图书馆密码：${actualPassword}`);
   const production = options.production ?? process.env.NODE_ENV === 'production';
   const basePath = (options.basePath ?? process.env.BASE_PATH ?? '/library').replace(/\/$/,'');
   if (basePath && !/^\/[a-zA-Z0-9_/-]+$/.test(basePath)) throw new Error('BASE_PATH 无效');
-  const store = await new LibraryStore(options.dataFile ?? process.env.DATA_FILE ?? resolve(root,'data/library.json')).load();
-  const analysisFile = resolve(dirname(store.file), 'analysis.json');
+  const store = supabase ? null : await new LibraryStore(options.dataFile ?? process.env.DATA_FILE ?? resolve(root,'data/library.json')).load();
+  const analysisFile = store ? resolve(dirname(store.file), 'analysis.json') : null;
   let analysis = null, analyzing = false;
-  try { analysis = JSON.parse(await readFile(analysisFile, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (analysisFile) {
+    try { analysis = JSON.parse(await readFile(analysisFile, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
   const analysisConfig = options.analysisConfig ?? { endpoint:process.env.AI_ENDPOINT, apiKey:process.env.AI_API_KEY, model:process.env.AI_MODEL };
   const analysisEnabled = Boolean(analysisConfig.endpoint && analysisConfig.apiKey && analysisConfig.model);
   const analysisState = () => ({ enabled:analysisEnabled, model:analysisEnabled ? analysisConfig.model : null, analyzing, analysis, stale:Boolean(analysis && Object.entries(analysis.inputHashes).some(([id,hash]) => store.entries.find(e => e.id === id)?.hash !== hash)) });
-  const auth = makeAuth({ password:actualPassword, secret:secret || randomBytes(32).toString('hex'), production });
+  const auth = supabase ? null : makeAuth({ password:actualPassword, secret:secret || randomBytes(32).toString('hex'), production });
   const send = (res, status, data, headers = {}) => { res.writeHead(status, { 'Content-Type':'application/json; charset=utf-8', ...headers }); res.end(JSON.stringify(data)); };
   async function json(req) {
     if (!(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) throw new AppError('需要 application/json',415);
@@ -45,6 +52,34 @@ export async function createApp(options = {}) {
       const url = new URL(req.url,'http://localhost'); let path = url.pathname;
       if (basePath && (path === basePath || path.startsWith(`${basePath}/`))) path = path.slice(basePath.length) || '/';
       if (path === '/api' || path.startsWith('/api/')) {
+        if (supabase) {
+          const session = path === '/api/session' && req.method === 'GET';
+          const authorization = req.headers.authorization;
+          if (!authorization && session) return send(res,200,{ authenticated:false, mode:'supabase' });
+          const match = typeof authorization === 'string' && /^Bearer ([^\s]+)$/i.exec(authorization);
+          if (!match) throw new AppError('需要有效 Bearer token',401);
+          const token = match[1];
+          await supabase.verify(token);
+          if (session) return send(res,200,{ authenticated:true, mode:'supabase' });
+          const client = createSupabaseClient({ origin:supabaseConfig.origin, publishableKey:supabaseConfig.publishableKey, accessToken:token, fetch:supabaseConfig.fetchImpl ?? globalThis.fetch, ...(supabaseConfig.timeoutMs === undefined ? {} : { timeoutMs:supabaseConfig.timeoutMs }) });
+          if (path === '/api/entries' && req.method === 'GET') {
+            const limit = url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined;
+            const cursor = url.searchParams.has('cursor') ? url.searchParams.get('cursor') : undefined;
+            return send(res,200,await client.listEntries({ limit, cursor }));
+          }
+          if (/^\/api\/entries\/[^/]+$/.test(path) && req.method === 'GET') {
+            const entry = await client.getEntry(path.split('/').pop());
+            if (!entry) throw new AppError('原文不存在或不可见',404);
+            return send(res,200,{ entry });
+          }
+          if (path === '/api/entries' && req.method === 'POST') {
+            let origin; try { origin = new URL(req.headers.origin).origin; } catch { throw new AppError('写请求需要同源 Origin',403); }
+            const expected = options.origin ?? process.env.APP_ORIGIN ?? `${production ? 'https' : 'http'}://${req.headers.host}`;
+            if (origin !== expected) throw new AppError('不允许跨源写入',403);
+            return send(res,201,{ entry:await client.createEntry(await json(req)) });
+          }
+          throw new AppError('Supabase 模式暂不支持此 API',501);
+        }
         if (!['GET','POST','PUT'].includes(req.method)) throw new AppError('不支持的方法',405);
         if (!['/api/session','/api/login'].includes(path) && !auth.authenticated(req)) throw new AppError('请先登录',401);
         if (req.method !== 'GET') {
@@ -86,7 +121,16 @@ export async function createApp(options = {}) {
       const name = STATIC_FILES.get(path); let content;
       try { content = await readFile(resolve(root,'public',name)); } catch (e) { if (e.code === 'ENOENT') throw new AppError('文件不存在',404); throw e; }
       const extension = name.slice(name.lastIndexOf('.')); res.writeHead(200,{ 'Content-Type':MIME[extension] }); res.end(req.method === 'HEAD' ? undefined : content);
-    } catch (error) { if (res.headersSent) return res.end(); send(res,error instanceof AppError ? error.status : 500,{ error:error instanceof AppError ? error.message : '服务内部错误' }); }
+    } catch (error) {
+      if (res.headersSent) return res.end();
+      if (error instanceof SupabaseAuthError || error instanceof SupabaseAdapterError) {
+        const invalid = ['invalid_input','invalid_id','invalid_pagination'].includes(error.code);
+        const status = error.code === 'timeout' ? 504 : error.code === 'invalid_token' ? 401 : [401,403].includes(error.status) ? error.status : invalid ? 400 : 502;
+        const message = { 400:'请求参数无效', 401:'Bearer token 无效或已过期', 403:'请求被远端权限策略拒绝', 502:'Supabase 服务响应异常', 504:'Supabase 服务请求超时' }[status];
+        return send(res,status,{ error:message });
+      }
+      send(res,error instanceof AppError ? error.status : 500,{ error:error instanceof AppError ? error.message : '服务内部错误' });
+    }
   });
   server.requestTimeout = 15000; server.headersTimeout = 10000;
   return { server, store, host, basePath };

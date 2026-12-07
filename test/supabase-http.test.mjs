@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { once } from 'node:events';
+import { createApp } from '../server.mjs';
+import { contentHash } from '../lib/store.mjs';
+const ID = '00000000-0000-4000-8000-000000000001';
+const ID2 = '00000000-0000-4000-8000-000000000002';
+const TOKEN = 'user.valid.signature';
+const fields = { title:'原文', body:'保留原文内容', sourceType:'note', sourceUrl:'', publishedAt:'', topics:[] };
+const row = (id = ID) => ({ id, title:fields.title, body:fields.body, source_type:fields.sourceType, source_url:'', published_at:null, topics:[], content_hash:contentHash(fields), imported_at:'2026-12-07T00:00:00Z', updated_at:'2026-12-07T00:00:00Z', revisions:[] });
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers:{ 'Content-Type':'application/json' } });
+async function fixture(t, remote, extra = {}) {
+  const dir = await mkdtemp(join(tmpdir(),'supabase-http-'));
+  // Invalid local JSON and an analysis directory make accidental startup reads fail.
+  await writeFile(join(dir,'library.json'),'invalid local JSON');
+  await mkdir(join(dir,'analysis.json'));
+  const calls = [];
+  const app = await createApp({ dataFile:join(dir,'library.json'), log:()=>assert.fail('no local password'), supabase:{ origin:'https://demo.supabase.co', publishableKey:'sb_publishable_example', fetchImpl:async (url, options) => { calls.push({ url:new URL(url), options }); return remote(new URL(url), options); }, ...extra } });
+  assert.equal(app.store,null);
+  app.server.listen(0,'127.0.0.1'); await once(app.server,'listening');
+  const origin = `http://127.0.0.1:${app.server.address().port}`;
+  t.after(async () => { await new Promise(resolve=>app.server.close(resolve)); await rm(dir,{recursive:true,force:true}); });
+  const request = (path, { method='GET', token=TOKEN, headers={}, body } = {}) => fetch(`${origin}/library/api/${path}`, { method, headers:{ ...(token === null ? {} : { Authorization:`Bearer ${token}` }), Origin:origin, 'Content-Type':'application/json', ...headers }, ...(body === undefined ? {} : {body:JSON.stringify(body)}) });
+  return { ...app, request, calls, dir };
+}
+const auth = url => url.pathname === '/auth/v1/user';
+test('HTTP bearer authentication and session expose identity status only, never configuration or ownership', async t => {
+  const f = await fixture(t, (url, options) => auth(url) ? json(options.headers.Authorization === `Bearer ${TOKEN}` ? { id:ID } : { secret:TOKEN }, options.headers.Authorization === `Bearer ${TOKEN}` ? 200 : 401) : json([]));
+  assert.deepEqual(await (await f.request('session',{token:null})).json(),{ authenticated:false, mode:'supabase' });
+  assert.equal((await f.request('entries',{token:null})).status,401); assert.equal(f.calls.length,0);
+  for (const token of ['not-jwt','fake.token.signature','sb_secret_unsafe']) {
+    const res = await f.request('entries',{token}); assert.equal(res.status,401); assert.doesNotMatch(await res.text(),new RegExp(TOKEN));
+  }
+  assert.deepEqual(await (await f.request('session')).json(),{ authenticated:true, mode:'supabase' });
+  assert.deepEqual(await (await f.request('entries')).json(),{ entries:[], nextCursor:null, hasMore:null });
+  assert.equal((await f.request(`entries/${ID}`)).status,404);
+  assert.ok(f.calls.every(call=>call.options.headers.apikey === 'sb_publishable_example'));
+});
+test('HTTP lists paginated adapter results, reads and creates with the exact verified bearer', async t => {
+  const f = await fixture(t, (url, options) => {
+    assert.equal(options.headers.Authorization,`Bearer ${TOKEN}`);
+    if (auth(url)) return json({ id:ID });
+    if (options.method === 'POST') { assert.equal(JSON.parse(options.body).body,fields.body); return json([row()],201); }
+    if (url.searchParams.get('id') === `eq.${ID}`) return json([row()]);
+    assert.equal(url.searchParams.get('limit'),'2');
+    assert.equal(url.searchParams.get('id'),`gt.${ID}`);
+    return json([row(ID2)]);
+  });
+  const list = await f.request(`entries?limit=1&cursor=${ID}`); assert.equal(list.status,200);
+  const page = await list.json(); assert.equal(page.entries[0].id,ID2); assert.equal(page.nextCursor,ID2); assert.equal(page.hasMore,null);
+  assert.equal((await (await f.request(`entries/${ID}`)).json()).entry.body,fields.body);
+  const created = await f.request('entries',{method:'POST',body:fields}); assert.equal(created.status,201); assert.equal((await created.json()).entry.id,ID);
+  assert.deepEqual(f.calls.map(call=>call.url.pathname),Array.from({length:3},()=>['/auth/v1/user','/rest/v1/library_entries']).flat());
+  for (const query of ['limit=0','limit=101','limit=no','cursor=bad']) assert.equal((await f.request(`entries?${query}`)).status,400);
+  assert.equal((await f.request('entries/not-uuid')).status,400);
+});
+test('Origin, JSON content type and 5 MiB bound reject before a database write', async t => {
+  const f = await fixture(t, url => { assert.ok(auth(url)); return json({ id:ID }); });
+  for (const Origin of ['https://evil.example','null','']) assert.equal((await f.request('entries',{method:'POST',body:fields,headers:{Origin}})).status,403);
+  assert.equal((await f.request('entries',{method:'POST',body:fields,headers:{'Content-Type':'text/plain'}})).status,415);
+  assert.equal((await f.request('entries',{method:'POST',body:{body:'x'.repeat(5*1024*1024)}})).status,413);
+  assert.equal((await f.request('entries',{method:'POST',body:{...fields,owner_id:ID}})).status,400);
+});
+test('unsupported APIs return 501 and never touch local library or analysis state', async t => {
+  const f = await fixture(t, url => { assert.ok(auth(url)); return json({ id:ID }); });
+  for (const [path,method] of [['login','POST'],['logout','POST'],['import','POST'],['import/preview','POST'],['export','GET'],['analysis','GET'],['analysis','POST'],['profile','GET'],['topics','GET'],[`entries/${ID}`,'PUT'],['entries','DELETE'],['unknown','GET']]) assert.equal((await f.request(path,{method,body:method === 'POST' || method === 'PUT' ? {} : undefined})).status,501);
+  assert.equal(await readFile(join(f.dir,'library.json'),'utf8'),'invalid local JSON');
+  assert.deepEqual(await readdir(f.dir),['analysis.json','library.json']);
+  assert.deepEqual(await readdir(join(f.dir,'analysis.json')),[]);
+});
+test('HTTP safely maps Auth and REST failures without leaking provider payloads or credentials', async t => {
+  for (const phase of ['auth','rest']) for (const [failure,status] of [[401,401],[403,403],[500,502],['network',502],['invalid',502],['timeout',504]]) {
+    const f = await fixture(t, url => {
+      if (auth(url) && phase === 'rest') return json({ id:ID });
+      if (failure === 'network') throw new Error(`${TOKEN} sb_publishable_example`);
+      if (failure === 'timeout') return new Promise(()=>{});
+      if (failure === 'invalid') return json({ secret:TOKEN });
+      return json({ message:TOKEN },failure);
+    }, { timeoutMs:10 });
+    const response = await f.request('entries'); assert.equal(response.status,status,`${phase} ${failure}`);
+    assert.doesNotMatch(await response.text(),/user\.valid\.signature|sb_publishable_example|demo\.supabase/);
+  }
+});
