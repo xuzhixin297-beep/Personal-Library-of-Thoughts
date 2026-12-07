@@ -10,7 +10,7 @@
 - 云端模式：设置 `LIBRARY_MODE=supabase`、`SUPABASE_URL`、`SUPABASE_PUBLISHABLE_KEY` 显式启用。已有邮箱密码登录、分页阅读、新建与带修订历史的编辑；仅页面内存保存访问令牌，刷新需重新登录。尚未支持云端导入、备份或分析。参见 [云端界面](docs/cloud-ui.md) 与 [HTTP接口](docs/supabase-http.md)。
 - Supabase权限：隔离PostgreSQL16的RLS测试通过，真实项目尚未部署验收。参见 [设置与验证](docs/supabase-setup.md)。
 - 微信：仅有采集状态机与本机截图/OCR工具，未接通真实自动浏览。**把已有文章搬进来的具体做法见 [微信内容导入指南](docs/wechat-import-guide.md)**。参见 [开源调研](docs/wechat-open-source-research.md) 和 [采集契约](docs/capture-contract.md)。
-- 主站：已核实为 Astro 静态 GitHub Pages，无 Node 运行时。集成决策为独立 Node 服务置于隐藏 URL，主站零改动、不加导航入口。参见 [主站集成](docs/main-site-integration.md) 与 [部署边界](docs/deployment.md)。
+- 主站：已核实为 Astro 静态 GitHub Pages，无 Node 运行时。集成决策为独立 Node 服务置于隐藏 URL，主站零改动、不加导航入口。参见 [主站集成](docs/main-site-integration.md)、[部署边界](docs/deployment.md) 与 [隐藏子域部署](docs/deploy-hidden-subdomain.md)。
 
 ## 本地运行
 
@@ -22,7 +22,7 @@ npm start
 
 访问 http://127.0.0.1:3000/library/ 。未配置密码时，启动终端会显示本次生成的随机密码；它不会写进仓库。重启后临时密码与登录会话失效。不要分享启动日志。
 
-可通过进程环境配置 `OWNER_PASSWORD` 和 `SESSION_SECRET`（长随机字符串）。应用不会自动读取 `.env`；可使用自己的环境管理器或 `node --env-file=.env server.mjs`。仓库提供 [`.env.example`](.env.example) 模板，复制为 `.env` 后填写即可（`.env` 已被 Git 忽略）。不要在聊天或提交中放入实际凭据。
+可通过进程环境配置 `OWNER_PASSWORD` 和 `SESSION_SECRET`（长随机字符串）。应用不会自动读取 `.env`；可使用自己的环境管理器或 `node --env-file=.env server.mjs`。仓库提供 [`.env.example`](.env.example) 模板，复制为 `.env` 后填写即可（`.env` 已被 Git 忽略）。不要在聊天或提交中放入实际凭据。逐步图文说明见 [AI 密钥配置指南](docs/ai-setup.md)。
 
 ```sh
 npm test
@@ -62,7 +62,7 @@ npm test
 ## 尚待完成
 
 - 核实主站地址、代码仓库与可用部署服务，完成同域接入（地址与仓库已核实，部署路径与隐私边界见 [主站集成](docs/main-site-integration.md)）。
-- 接收公众号标识/文章链接与朋友圈材料，导入真实历史。
+- 已导入现公众号「光年以外的残骸」22 篇历史文章（本地 `data/library.json`，未提交 Git）；旧公众号 Danielxzx 与朋友圈材料仍待手动录入。
 - 主题层级（父子分类）、附件/OCR、人工批注、跨时间观点比较。
 - 真实 AI 服务验收、分析多版本保存与人工审核。
 

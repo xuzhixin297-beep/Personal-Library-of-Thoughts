@@ -1,5 +1,6 @@
 node_modules/
 data/
+scripts/wechat-fetched.json
 .env
 .env.*
 !.env.example
