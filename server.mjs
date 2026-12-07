@@ -102,6 +102,10 @@ export async function createApp(options = {}) {
             if (origin !== expected) throw new AppError('不允许跨源写入',403);
             return send(res,201,{ entry:await client.createEntry(await json(req)) });
           }
+          if (/^\/api\/entries\/[^/]+$/.test(path) && req.method === 'PUT') {
+            checkOrigin(req);
+            return send(res,200,{ entry:await client.updateEntry(path.split('/').pop(),await json(req)) });
+          }
           throw new AppError('Supabase 模式暂不支持此 API',501);
         }
         if (!['GET','POST','PUT'].includes(req.method)) throw new AppError('不支持的方法',405);
@@ -149,8 +153,8 @@ export async function createApp(options = {}) {
       if (res.headersSent) return res.end();
       if (error instanceof SupabaseAuthError || error instanceof SupabaseAdapterError) {
         const invalid = ['invalid_input','invalid_id','invalid_pagination'].includes(error.code);
-        const status = error.code === 'timeout' ? 504 : error.code === 'invalid_token' ? 401 : [401,403].includes(error.status) ? error.status : invalid ? 400 : 502;
-        const message = { 400:'请求参数无效', 401:'Bearer token 无效或已过期', 403:'请求被远端权限策略拒绝', 502:'Supabase 服务响应异常', 504:'Supabase 服务请求超时' }[status];
+        const status = error.code === 'timeout' ? 504 : error.code === 'invalid_token' ? 401 : error.code === 'not_found' ? 404 : error.code === 'conflict' || error.code === 'revisions_limit' ? 409 : [401,403].includes(error.status) ? error.status : invalid ? 400 : 502;
+        const message = { 400:'请求参数无效', 401:'Bearer token 无效或已过期', 403:'请求被远端权限策略拒绝', 404:'原文不存在或不可见', 409:'原文已被修改，请刷新后重试', 502:'Supabase 服务响应异常', 504:'Supabase 服务请求超时' }[status];
         return send(res,status,{ error:message });
       }
       send(res,error instanceof AppError ? error.status : 500,{ error:error instanceof AppError ? error.message : '服务内部错误' });

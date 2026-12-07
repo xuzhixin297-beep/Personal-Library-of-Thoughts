@@ -32,11 +32,12 @@ Supabase 模式启动时不实例化或 load 本地 LibraryStore，也不读取�
 - `GET /api/entries?limit=50&cursor=<uuid>`：limit 是 1–100 的整数；cursor 可省略。直接返回适配器结果 `{ entries, nextCursor, hasMore }`。短页的 `hasMore` 为 `null`，不能当作全库完整性证明。
 - `GET /api/entries/:uuid`：返回 `{ entry }`；RLS 过滤后的空结果返回 404（不存在或不可见）。
 - `POST /api/entries`：需要同源 `Origin` 和 `application/json`；沿用 5 MiB JSON 请求上限。正文为适配器支持的原文字段，不允许注入 owner、id、hash 或 revisions；成功返回 201 `{ entry }`。
+- `PUT /api/entries/:uuid`：需要同源 `Origin` 和 `application/json`；沿用 5 MiB JSON 请求上限。正文为适配器支持的原文字段。适配器先读取当前版本，字段有变化时把上一版快照追加进 `revisions`，再以乐观条件（`updated_at` 相等）写入；并发冲突返回 409，请求者应刷新后重试。成功返回 200 `{ entry }`。
 
-其他所有 API / 方法，包括 login、logout、import、export、analysis、profile、topics 和 PUT，经过 Bearer 验证后明确返回 501。它们不执行本地业务；缺少或无效 Bearer 时优先返回认证错误。
+其他所有 API / 方法，包括 login、logout、import、export、analysis、profile 和 topics，经过 Bearer 验证后明确返回 501。它们不执行本地业务；缺少或无效 Bearer 时优先返回认证错误。
 
 Auth 成功只证明身份，**不能证明此人是图书馆 owner**。数据访问范围及写入许可完全由 Supabase 数据库 RLS 决定；空列表并不证明 owner 身份，也不证明可写。部署前必须独立配置并验收表结构、RLS 和实际用户权限。
 
-错误只返回固定安全信息，不转发远端正文或异常中的凭证：缺少 / 无效 token 或远端 401 → 401；远端 403 → 403；网络、格式及其他远端异常 → 502；超时 → 504。无效输入 / 分页 / UUID 为 400，同源检查为 403，JSON 类型 / 大小限制为 415 / 413。远端不可见的单条记录为 404。
+错误只返回固定安全信息，不转发远端正文或异常中的凭证：缺少 / 无效 token 或远端 401 → 401；远端 403 → 403；网络、格式及其他远端异常 → 502；超时 → 504。无效输入 / 分页 / UUID 为 400，同源检查为 403，JSON 类型 / 大小限制为 415 / 413。远端不可见的单条记录为 404；乐观并发冲突（修订目标已被更新）为 409。
 
 验证命令：`npm test`。新增 HTTP 测试覆盖认证、token 同值透传、分页、读取、新建、Origin、体积限制、固定错误映射和本地文件隔离；原有后端测试继续验证默认本地模式。mock 结果不能替代真实 Supabase 的 RLS 验收。

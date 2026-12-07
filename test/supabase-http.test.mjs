@@ -57,6 +57,23 @@ test('HTTP lists paginated adapter results, reads and creates with the exact ver
   for (const query of ['limit=0','limit=101','limit=no','cursor=bad']) assert.equal((await f.request(`entries?${query}`)).status,400);
   assert.equal((await f.request('entries/not-uuid')).status,400);
 });
+test('HTTP updates an entry with a revision snapshot and optimistic gating', async t => {
+  const next = { ...fields, body: '修订后的原文' };
+  const snapshot = { id: ID, title: fields.title, body: fields.body, sourceType: fields.sourceType, sourceUrl: fields.sourceUrl, publishedAt: fields.publishedAt, topics: fields.topics, hash: contentHash(fields), importedAt: '2026-12-07T00:00:00Z', updatedAt: '2026-12-07T00:00:00Z' };
+  const updated = { ...row(), body: next.body, content_hash: contentHash(next), revisions: [snapshot], updated_at: '2026-12-07T01:00:00Z' };
+  const f = await fixture(t, (url, options) => {
+    if (auth(url)) return json({ id: ID });
+    if (options.method === 'PATCH') { assert.equal(url.searchParams.get('updated_at'), 'eq.2026-12-07T00:00:00Z'); assert.equal(JSON.parse(options.body).body, next.body); return json([updated]); }
+    return json([row()]);
+  });
+  const res = await f.request(`entries/${ID}`, { method: 'PUT', body: next });
+  assert.equal(res.status, 200);
+  const { entry } = await res.json();
+  assert.equal(entry.body, next.body); assert.equal(entry.revisions.length, 1); assert.equal(entry.revisions[0].body, fields.body);
+  // A stale optimistic condition surfaces as a 409 conflict to the caller.
+  const conflict = await fixture(t, (url, options) => auth(url) ? json({ id: ID }) : options.method === 'PATCH' ? json([]) : json([row()]));
+  assert.equal((await conflict.request(`entries/${ID}`, { method: 'PUT', body: next })).status, 409);
+});
 test('Origin, JSON content type and 5 MiB bound reject before a database write', async t => {
   const f = await fixture(t, url => { assert.ok(auth(url)); return json({ id:ID }); });
   for (const Origin of ['https://evil.example','null','']) assert.equal((await f.request('entries',{method:'POST',body:fields,headers:{Origin}})).status,403);
@@ -66,7 +83,7 @@ test('Origin, JSON content type and 5 MiB bound reject before a database write',
 });
 test('unsupported APIs return 501 and never touch local library or analysis state', async t => {
   const f = await fixture(t, url => { assert.ok(auth(url)); return json({ id:ID }); });
-  for (const [path,method] of [['login','POST'],['logout','POST'],['import','POST'],['import/preview','POST'],['export','GET'],['analysis','GET'],['analysis','POST'],['profile','GET'],['topics','GET'],[`entries/${ID}`,'PUT'],['entries','DELETE'],['unknown','GET']]) assert.equal((await f.request(path,{method,body:method === 'POST' || method === 'PUT' ? {} : undefined})).status,501);
+  for (const [path,method] of [['login','POST'],['logout','POST'],['import','POST'],['import/preview','POST'],['export','GET'],['analysis','GET'],['analysis','POST'],['profile','GET'],['topics','GET'],['entries','DELETE'],['unknown','GET']]) assert.equal((await f.request(path,{method,body:method === 'POST' ? {} : undefined})).status,501);
   assert.equal(await readFile(join(f.dir,'library.json'),'utf8'),'invalid local JSON');
   assert.deepEqual(await readdir(f.dir),['analysis.json','library.json']);
   assert.deepEqual(await readdir(join(f.dir,'analysis.json')),[]);
