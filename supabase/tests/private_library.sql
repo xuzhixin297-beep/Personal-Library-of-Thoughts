@@ -21,7 +21,10 @@ begin
   raise exception 'ASSERT FAILED: % unexpectedly succeeded', label;
 end $$;
 -- Grant only the transaction-local test assertion helpers, not production helpers.
-grant usage on schema pg_temp to anon, authenticated;
+-- pg_temp is a lookup alias, not the actual catalog schema name for GRANT.
+do $$ begin
+  execute format('grant usage on schema %I to anon, authenticated', pg_my_temp_schema()::regnamespace::text);
+end $$;
 grant execute on function pg_temp.assert_true(boolean,text) to anon, authenticated;
 grant execute on function pg_temp.expect_denied(text,text,text) to anon, authenticated;
 
