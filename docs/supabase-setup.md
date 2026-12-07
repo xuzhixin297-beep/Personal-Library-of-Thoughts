@@ -1,6 +1,6 @@
 # Supabase 私人资料库迁移草案
 
-**状态：可审查草案，未上线，未连接数据库，未迁移 JSON，未接入现有 API 或前端。SQL 权限测试尚未执行。** 当前程序仍使用 `lib/store.mjs` 的 Node JSON 文件；执行本草案也不会自动切换应用的数据源。
+**状态：可审查草案，未上线，未连接数据库，未迁移 JSON，未接入现有 API 或前端。隔离 PostgreSQL 16 CI 权限测试已通过（提交88968a0），尚未在真实 Supabase 项目验收。** 当前程序仍使用 `lib/store.mjs` 的 Node JSON 文件；执行本草案也不会自动切换应用的数据源。
 
 ## 最小操作
 
@@ -39,7 +39,7 @@ psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/202612070
 psql "$TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/tests/private_library.sql
 ```
 
-`TEST_DATABASE_URL` 必须指向专用测试库。也可在测试项目 SQL Editor 按次序执行两个完整文件；出现错误立即 `ROLLBACK;`，不要把错误视为通过。成功证据应包含无 ERROR/ASSERT FAILED、最终 ROLLBACK，以及所测 migration 版本。当前仅做了本机工具可用性只读检查：PATH 未找到 `psql` 或 `docker`；没有执行这些 SQL，不提供虚构通过记录。
+`TEST_DATABASE_URL` 必须指向专用测试库。也可在测试项目 SQL Editor 按次序执行两个完整文件；出现错误立即 `ROLLBACK;`，不要把错误视为通过。成功证据应包含无 ERROR/ASSERT FAILED、最终 ROLLBACK，以及所测 migration 版本。当前仅做了本机工具可用性只读检查：PATH 未找到 `psql` 或 `docker`；本机未执行这些 SQL。随后通过 [CI 47800813824](https://github.com/xuzhixin297-beep/Personal-Library-of-Thoughts/actions/runs/47800813824) 在隔离 PostgreSQL 16 中成功执行 bootstrap、migration 与权限测试（提交88968a0，运行结论Success）。bootstrap仅模拟auth.users/auth.uid与anon/authenticated角色，不等于真实Supabase环境验收。
 
 ## 后续接入仍需独立工作
 
