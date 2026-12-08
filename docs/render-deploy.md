@@ -24,8 +24,8 @@ Supabase 三步已完成：**建表 → 创建 Auth 账号 → 把 UID 写入 `p
 | 变量 | 值 |
 | --- | --- |
 | `LIBRARY_MODE` | `supabase` |
-| `SUPABASE_URL` | `https://jioqhmsxdeprmbcfoxxc.supabase.co` |
-| `SUPABASE_PUBLISHABLE_KEY` | `sb_publishable_Yr5aV3UtIy3jO1xpd20bGw_v9MdJC0s` |
+| `SUPABASE_URL` | `https://semhucbyrqvtljmqfyxd.supabase.co` |
+| `SUPABASE_PUBLISHABLE_KEY` | `sb_publishable_3vwq3MqylGke5M8BuyZ0Pw_O0ZcZBem` |
 | `AI_ENDPOINT` | 从本地 `.env` 复制 `AI_ENDPOINT` |
 | `AI_API_KEY` | 从本地 `.env` 复制 `AI_API_KEY` |
 | `AI_MODEL` | `deepseek-chat` |
