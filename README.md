@@ -61,10 +61,10 @@ npm test
 
 ## 尚待完成
 
-- 核实主站地址、代码仓库与可用部署服务，完成同域接入（地址与仓库已核实，部署路径与隐私边界见 [主站集成](docs/main-site-integration.md)）。
-- 已导入现公众号「光年以外的残骸」22 篇历史文章（本地 `data/library.json`，未提交 Git）；旧公众号 Danielxzx 与朋友圈材料仍待手动录入。
+- 主站地址、仓库与部署服务已核实；采用隐藏子域托管，Render 部署进行中，见 [主站集成](docs/main-site-integration.md) 与 [Render 部署](docs/render-deploy.md)。
+- 已导入现公众号「光年以外的残骸」22 篇历史文章（本地 `data/library.json`，未提交 Git；已迁移至 Supabase 云端 `imported:22`）；旧公众号 Danielxzx 与朋友圈材料仍待手动录入。
 - 主题层级（父子分类）、附件/OCR、人工批注、跨时间观点比较。
-- 真实 AI 服务已在 22 篇上跑通，待用户确认画像准确度；分析多版本保存与人工审核仍待实现。
+- 真实 AI 服务已在 22 篇上本地与云端分别跑通（deepseek-chat），待用户确认画像准确度；分析多版本保存与人工审核仍待实现。
 
 ## 可选 AI 分析
 
