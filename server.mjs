@@ -10,6 +10,7 @@ import { createSupabaseAuthVerifier, SupabaseAuthError } from './lib/supabase-au
 import { createSupabaseClient, SupabaseAdapterError } from './lib/supabase-client.mjs';
 import { runtimeOptions } from './lib/runtime-config.mjs';
 import { createSupabaseLogin } from './lib/supabase-login.mjs';
+import { fetchArticle } from './lib/fetch-article.mjs';
 const root = dirname(fileURLToPath(import.meta.url));
 const STATIC_FILES = new Map([['/','index.html'], ['/index.html','index.html'], ['/app.js','app.js'], ['/style.css','style.css'], ['/favicon.svg','favicon.svg']]);
 const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.svg':'image/svg+xml' };
@@ -86,6 +87,12 @@ export async function createApp(options = {}) {
           await supabase.verify(token);
           if (session) return send(res,200,{ authenticated:true, mode:'supabase' });
           const client = createSupabaseClient({ origin:supabaseConfig.origin, publishableKey:supabaseConfig.publishableKey, accessToken:token, fetch:supabaseConfig.fetchImpl ?? globalThis.fetch, ...(supabaseConfig.timeoutMs === undefined ? {} : { timeoutMs:supabaseConfig.timeoutMs }) });
+          if (path === '/api/fetch-url' && req.method === 'POST') {
+            checkOrigin(req);
+            const body = await json(req);
+            if (typeof body?.url !== 'string' || !body.url.trim()) throw new AppError('需要提供原文链接');
+            return send(res,200,await fetchArticle(body.url.trim()));
+          }
           if (path === '/api/entries' && req.method === 'GET') {
             const limit = url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined;
             const cursor = url.searchParams.has('cursor') ? url.searchParams.get('cursor') : undefined;
@@ -154,6 +161,11 @@ export async function createApp(options = {}) {
           let origin; try { origin = new URL(req.headers.origin).origin; } catch { throw new AppError('写请求需要同源 Origin',403); }
           const expected = options.origin ?? process.env.APP_ORIGIN ?? `${production ? 'https' : 'http'}://${req.headers.host}`;
           if (origin !== expected) throw new AppError('不允许跨源写入',403);
+        }
+        if (path === '/api/fetch-url' && req.method === 'POST') {
+          const body = await json(req);
+          if (typeof body?.url !== 'string' || !body.url.trim()) throw new AppError('需要提供原文链接');
+          return send(res,200,await fetchArticle(body.url.trim()));
         }
         if (path === '/api/session' && req.method === 'GET') return send(res,200,{ authenticated:auth.authenticated(req) });
         if (path === '/api/login' && req.method === 'POST') { const body = await json(req); const result = auth.login(req,body?.password); return send(res,result.status,result.error ? { error:result.error } : { authenticated:true },result.cookie ? { 'Set-Cookie':result.cookie } : {}); }
