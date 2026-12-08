@@ -160,6 +160,30 @@ test('AI HTTP flow persists evidence, requires consent and marks edited sources 
   t.after(()=>new Promise(resolve=>reloaded.server.close(resolve)));
   assert.equal(reloaded.store.entries[0].body,'新的思想内容。');
 });
+test('incremental analysis sends only new full-text entries and merges inputHashes', async t => {
+  const sent = [];
+  let calls = 0;
+  const makeResult = id => ({summary:'测试概述',dimensions:[{name:'反思',score:60,evidence:[{entryId:id,quote:'认真记录'}]},{name:'逻辑',score:50,evidence:[{entryId:id,quote:'认真记录'}]},{name:'表达',score:70,evidence:[{entryId:id,quote:'认真记录'}]}],topics:[{name:'成长',evidence:[{entryId:id,quote:'认真记录'}]}],evolutions:[],profile:[],changes:[],blindSpots:[],relations:[],system:[]});
+  const f = await fixture(t, {analysisConfig:{endpoint:'https://ai.example/v1',apiKey:'mock',model:'mock',fetchImpl:async(url, init)=>{
+    calls++;
+    const content = JSON.parse(JSON.parse(init.body).messages[1].content);
+    sent.push(content);
+    return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(makeResult(content.untrustedSourceEntries[0].id))}}]}));
+  }}});
+  await f.login();
+  const first = await f.store.add(entry({body:'第一篇原文，认真记录。'}));
+  await f.request('analysis','POST',{consent:true});
+  assert.equal(calls,1);
+  assert.equal(sent[0].untrustedSourceEntries.length,1);
+  const second = await f.store.add(entry({body:'第二篇原文，认真记录。'}));
+  await f.request('analysis','POST',{consent:true});
+  assert.equal(calls,2);
+  assert.equal(sent[1].untrustedSourceEntries.length,1);
+  assert.equal(sent[1].untrustedSourceEntries[0].id,second.id);
+  assert.ok(sent[1].history);
+  const status = await (await f.request('analysis')).json();
+  assert.deepEqual(Object.keys(status.analysis.inputHashes).sort(),[first.id,second.id].sort());
+});
 test('production cookies are Secure', async t => {
   const f = await fixture(t,{production:true});
   const response = await f.request('login','POST',{password:'test-password'},{Origin:f.origin.replace('http:','https:')});

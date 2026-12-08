@@ -35,6 +35,35 @@ test('successful request is OpenAI compatible and returns validated provenance m
   assert.equal('apiKey' in value,false);
 });
 
+test('incremental analysis forwards history and articleIndex, and validates history-only articles against synthetic sources', async () => {
+  const source = [entries()[0]]; // only 'a' sent in full text
+  const history = result();
+  const index = [{id:'a',title:'早期笔记',publishedAt:'2023-01-01'},{id:'b',title:'近期笔记',publishedAt:'2024-02-29'}];
+  let userMessage;
+  const out = await analyzeEntries(source, options({fetchImpl:async(url, init)=>{
+    userMessage = JSON.parse(JSON.parse(init.body).messages[1].content);
+    return response(result());
+  }}), { history, index });
+  assert.deepEqual(userMessage.untrustedSourceEntries.map(e => e.id), ['a']);
+  assert.deepEqual(userMessage.articleIndex, index);
+  assert.equal(userMessage.history.summary, history.summary);
+  assert.deepEqual(userMessage.history.evolutions, history.evolutions);
+  assert.equal('inputHashes' in userMessage.history, false);
+  // 'b' is not in full text but its quote survives via the synthetic history source
+  assert.ok(out.topics[0].evidence.some(ev => ev.entryId === 'b' && ev.quote === '重视质量'));
+  assert.deepEqual(Object.keys(out.inputHashes), ['a']);
+});
+
+test('incremental analysis drops evidence for articles absent from both full text and history', async () => {
+  const source = [entries()[0]];
+  const history = result();
+  const index = [{id:'a',title:'早期笔记',publishedAt:'2023-01-01'},{id:'b',title:'近期笔记',publishedAt:'2024-02-29'}];
+  const value = result();
+  value.topics[0].evidence = [{entryId:'c',quote:'并不存在的句子'},{entryId:'a',quote:'重视速度'}];
+  const out = await analyzeEntries(source, options({fetchImpl:async()=>response(value)}), { history, index });
+  assert.deepEqual(out.topics[0].evidence, [{entryId:'a',quote:'重视速度'}]);
+});
+
 test('rejects fabricated, misattributed, empty and non-string evidence', async () => {
   for (const patch of [
     {entryId:'a',quote:'并不存在的句子'}, {entryId:'unknown',quote:'重视速度'},

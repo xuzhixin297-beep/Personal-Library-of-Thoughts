@@ -43,6 +43,19 @@ export async function createApp(options = {}) {
   const analysisConfig = options.analysisConfig ?? { endpoint:process.env.AI_ENDPOINT, apiKey:process.env.AI_API_KEY, model:process.env.AI_MODEL };
   const analysisEnabled = Boolean(analysisConfig.endpoint && analysisConfig.apiKey && analysisConfig.model);
   const analysisState = () => ({ enabled:analysisEnabled, model:analysisEnabled ? analysisConfig.model : null, analyzing, analysis, stale:Boolean(analysis && Object.entries(analysis.inputHashes).some(([id,hash]) => store.entries.find(e => e.id === id)?.hash !== hash)) });
+  async function incrementalAnalysis(all, prev, entryIds) {
+    const prevHashes = prev?.inputHashes && typeof prev.inputHashes === 'object' ? prev.inputHashes : {};
+    const needsFullText = all.filter(entry => prevHashes[entry.id] === undefined || prevHashes[entry.id] !== entry.hash);
+    const explicit = (entryIds ?? []).map(id => all.find(entry => entry.id === id));
+    if (explicit.some(entry => !entry)) throw new AppError('所选原文不存在');
+    const fullText = [...new Map([...needsFullText, ...explicit].map(entry => [entry.id, entry])).values()];
+    if (!fullText.length) throw new AppError('没有新文章需要分析；如需全量重算，请勾选需要重新阅读的原文');
+    if (fullText.length > 100) throw new AppError('本次需全文阅读的原文超过100篇，请分批');
+    const index = all.map(entry => ({ id: entry.id, title: entry.title, publishedAt: entry.publishedAt ?? '' }));
+    const result = await analyzeEntries(structuredClone(fullText), analysisConfig, { history: prev, index });
+    result.inputHashes = { ...prevHashes, ...result.inputHashes };
+    return result;
+  }
   const auth = supabase ? null : makeAuth({ password:actualPassword, secret:secret || randomBytes(32).toString('hex'), production });
   const send = (res, status, data, headers = {}) => { res.writeHead(status, { 'Content-Type':'application/json; charset=utf-8', ...headers }); res.end(JSON.stringify(data)); };
   async function json(req) {
@@ -142,13 +155,12 @@ export async function createApp(options = {}) {
             if (!analysisEnabled) throw new AppError('尚未配置 AI 服务，原文不会发送至外部',503);
             if (analyzing) throw new AppError('分析正在进行，请稍后查看',409);
             const body = await json(req);
-            if (body?.consent !== true || !Array.isArray(body.entryIds) || !body.entryIds.length || body.entryIds.length > 30 || new Set(body.entryIds).size !== body.entryIds.length) throw new AppError('需要明确选择1至30篇原文并同意发送至配置的 AI 服务');
+            if (body?.consent !== true) throw new AppError('需要明确同意将原文发送至已配置的 AI 服务');
             const all = await client.listAllEntries();
-            const selected = body.entryIds.map(id => all.find(e => e.id === id));
-            if (selected.some(e => !e)) throw new AppError('所选原文不存在');
+            const prev = await client.getAnalysis();
             analyzing = true;
             try {
-              const result = await analyzeEntries(structuredClone(selected),analysisConfig);
+              const result = await incrementalAnalysis(all, prev, Array.isArray(body?.entryIds) ? body.entryIds : []);
               await client.saveAnalysis(result);
               return send(res,200,{ enabled:true, model:analysisConfig.model, analyzing:false, analysis:result, stale:false });
             } finally { analyzing = false; }
@@ -184,12 +196,10 @@ export async function createApp(options = {}) {
           if (!analysisEnabled) throw new AppError('尚未配置 AI 服务，原文不会发送至外部',503);
           if (analyzing) throw new AppError('分析正在进行，请稍后查看',409);
           const body = await json(req);
-          if (body?.consent !== true || !Array.isArray(body.entryIds) || !body.entryIds.length || body.entryIds.length > 30 || new Set(body.entryIds).size !== body.entryIds.length) throw new AppError('需要明确选择1至30篇原文并同意发送至配置的 AI 服务');
-          const selected = body.entryIds.map(id => store.entries.find(e => e.id === id));
-          if (selected.some(e => !e)) throw new AppError('所选原文不存在');
+          if (body?.consent !== true) throw new AppError('需要明确同意将原文发送至已配置的 AI 服务');
           analyzing = true;
           try {
-            const result = await analyzeEntries(structuredClone(selected),analysisConfig);
+            const result = await incrementalAnalysis(store.entries, analysis, Array.isArray(body?.entryIds) ? body.entryIds : []);
             await mkdir(dirname(analysisFile),{recursive:true});
             const temp = `${analysisFile}.tmp`; await writeFile(temp,JSON.stringify(result,null,2),{mode:0o600}); await rename(temp,analysisFile);
             analysis = result; analyzing = false; return send(res,200,analysisState());
