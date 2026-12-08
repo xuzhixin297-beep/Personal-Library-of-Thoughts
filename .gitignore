@@ -6,3 +6,4 @@ scripts/wechat-fetched.json
 !.env.example
 *.log
 coverage/
+.dsh-vision-router/
