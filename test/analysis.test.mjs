@@ -163,11 +163,22 @@ test('strict schema, Chinese descriptions and output bounds', async () => {
   const bad = [null, [], {...result(),summary:'English only'}, {...result(),summary:'中'.repeat(4001)}, {...result(),topics:[]}, {...result(),topics:Array(31).fill(result().topics[0])}, {...result(),profile:{}}];
   for (const mutate of [
     v=>{v.topics[0].name='中'.repeat(61);}, v=>{v.profile[0].claim='中'.repeat(1001);},
-    v=>{v.topics[0].evidence=[];}, v=>{v.topics[0].evidence=Array(21).fill(evidence()[0]);},
+    v=>{v.topics[0].evidence=[];},
     v=>{v.topics[0].evidence=[{entryId:'a',quote:'中'.repeat(2001)}];},
     v=>{v.dimensions=[];}, v=>{v.dimensions=Array(9).fill({name:'维度',score:50,evidence:evidence()});}
   ]) { const value=result(); mutate(value); bad.push(value); }
   for (const value of bad) await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(value)})),'AI_RESPONSE_INVALID');
+});
+
+test('accepts unbounded evidence count (over 20 items per section)', async () => {
+  const body = Array.from({length:25},(_,i)=>`第${i}句内容`).join('，');
+  const source = [{id:'z', title:'长文', body, publishedAt:'2023-01-01'}];
+  const quotes = Array.from({length:25},(_,i)=>({entryId:'z', quote:`第${i}句内容`}));
+  const dims = [{name:'思想深度',score:70,evidence:quotes},{name:'论证严密性',score:60,evidence:quotes},{name:'语言表达',score:80,evidence:quotes},{name:'结构逻辑',score:65,evidence:quotes},{name:'批判与反思',score:72,evidence:quotes}];
+  const value = {summary:'长文分析', dimensions:dims, perArticle:[{entryId:'z',summary:'概述。',dimensions:dims.map(d=>({name:d.name,score:d.score}))}], topics:[{name:'主题',evidence:quotes}], evolutions:[], profile:[], changes:[], blindSpots:[], relations:[], system:[]};
+  const out = await analyzeEntries(source, options({fetchImpl:async()=>response(value)}));
+  assert.equal(out.dimensions[0].evidence.length, 25);
+  assert.equal(out.topics[0].evidence.length, 25);
 });
 
 test('input boundaries fail before fetch, including IDs, dates and total bytes', async () => {
