@@ -8,7 +8,7 @@ const entries = () => [
   { id:'b', title:'近期笔记', body:'我现在重视质量，也坚持记录。', publishedAt:'2024-02-29' }
 ];
 const evidence = () => [{entryId:'a',quote:'重视速度'},{entryId:'b',quote:'重视质量'}];
-const result = () => ({summary:'记录显示关注点从速度转向质量。', topics:[{name:'工作选择',evidence:evidence()}], profile:[{claim:'两篇记录均反思工作选择。',evidence:evidence()}], changes:[{claim:'关注点从速度转向质量。',evidence:evidence()}]});
+const result = () => ({summary:'记录显示关注点从速度转向质量。', dimensions:[{name:'自我反思',score:70,evidence:[{entryId:'a',quote:'重视速度'}]},{name:'逻辑严密',score:60,evidence:[{entryId:'b',quote:'重视质量'}]},{name:'表达清晰',score:80,evidence:[{entryId:'a',quote:'先完成'}]}], topics:[{name:'工作选择',evidence:evidence()}], evolutions:[{name:'工作选择',stages:[{entryId:'a',insight:'早期更看重速度。'},{entryId:'b',insight:'近期转向重视质量。'}]}], profile:[{claim:'两篇记录均反思工作选择。',evidence:evidence()}], changes:[{claim:'关注点从速度转向质量。',evidence:evidence()}], blindSpots:[{claim:'尚未解释转变的原因。',evidence:[{entryId:'a',quote:'重视速度'}]}]});
 const response = value => new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(value)}}]}));
 const options = (extra = {}) => ({endpoint:'https://ai.example/v1',apiKey:'test-secret',model:'test-model',fetchImpl:async()=>response(result()),...extra});
 const rejectsCode = (promise, code, status) => assert.rejects(promise, error => error instanceof AnalysisError && error.code === code && (status === undefined || error.status === status));
@@ -74,12 +74,31 @@ test('drops profile claims with one entry and changes claims without two dates, 
   await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(none)})),'AI_RESPONSE_INVALID',502);
 });
 
+test('validates dimensions, evolutions and blindSpots', async () => {
+  const out = await analyzeEntries(entries(),options());
+  assert.equal(out.dimensions.length,3);
+  assert.deepEqual(out.dimensions[0],{name:'自我反思',score:70,evidence:[{entryId:'a',quote:'重视速度'}]});
+  assert.equal(out.evolutions.length,1);
+  assert.deepEqual(out.evolutions[0].stages.map(s=>s.entryId),['a','b']);
+  assert.equal(out.evolutions[0].stages[0].insight,'早期更看重速度。');
+  assert.equal(out.blindSpots[0].claim,'尚未解释转变的原因。');
+  const dropScore = result(); dropScore.dimensions[0].score='高';
+  assert.equal((await analyzeEntries(entries(),options({fetchImpl:async()=>response(dropScore)}))).dimensions.length,2);
+  const allBad = result(); allBad.dimensions=[{name:'维度',score:150,evidence:evidence()},{name:'维度2',score:-1,evidence:evidence()},{name:'维度3',score:90,evidence:[{entryId:'a',quote:'不存在'}]}];
+  await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(allBad)})),'AI_RESPONSE_INVALID',502);
+  const oneStage = result(); oneStage.evolutions[0].stages=[{entryId:'a',insight:'早期。'},{entryId:'unknown',insight:'无效。'}];
+  assert.deepEqual((await analyzeEntries(entries(),options({fetchImpl:async()=>response(oneStage)}))).evolutions,[]);
+  const onlyBlind = result(); onlyBlind.blindSpots=[{claim:'单篇证据即可。',evidence:[{entryId:'a',quote:'重视速度'}]}];
+  assert.equal((await analyzeEntries([entries()[0]],options({fetchImpl:async()=>response(onlyBlind)}))).blindSpots.length,1);
+});
+
 test('strict schema, Chinese descriptions and output bounds', async () => {
   const bad = [null, [], {...result(),summary:'English only'}, {...result(),summary:'中'.repeat(4001)}, {...result(),topics:[]}, {...result(),topics:Array(31).fill(result().topics[0])}, {...result(),profile:{}}];
   for (const mutate of [
     v=>{v.topics[0].name='中'.repeat(61);}, v=>{v.profile[0].claim='中'.repeat(1001);},
     v=>{v.topics[0].evidence=[];}, v=>{v.topics[0].evidence=Array(21).fill(evidence()[0]);},
-    v=>{v.topics[0].evidence=[{entryId:'a',quote:'中'.repeat(2001)}];}
+    v=>{v.topics[0].evidence=[{entryId:'a',quote:'中'.repeat(2001)}];},
+    v=>{v.dimensions=[];}, v=>{v.dimensions=Array(9).fill({name:'维度',score:50,evidence:evidence()});}
   ]) { const value=result(); mutate(value); bad.push(value); }
   for (const value of bad) await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(value)})),'AI_RESPONSE_INVALID');
 });
