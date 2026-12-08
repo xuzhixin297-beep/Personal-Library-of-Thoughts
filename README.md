@@ -68,9 +68,9 @@ npm test
 
 ## 可选 AI 分析
 
-在服务端设置 `AI_ENDPOINT`（OpenAI 兼容服务的 base URL 或 chat/completions URL）、`AI_API_KEY`、`AI_MODEL` 后启用。DeepSeek 示例：`AI_ENDPOINT=https://api.deepseek.com/v1`、`AI_MODEL=deepseek-chat`（不要用 `deepseek-reasoner`，它不支持本程序所需的 JSON 输出模式）。凭据仅留在服务端。画像页需选择 1–30 篇原文并勾选同意发送，才会请求外部服务。所有观察均作为未经人工确认的推断展示，原文引用必须逐字匹配；画像至少引用两篇，思想变化至少引用两个不同日期的原文。引用存在并不能证明推断正确，需要人工阅读核对。
+在服务端设置 `AI_ENDPOINT`（OpenAI 兼容服务的 base URL 或 chat/completions URL）、`AI_API_KEY`、`AI_MODEL` 后启用。DeepSeek 示例：`AI_ENDPOINT=https://api.deepseek.com/v1`、`AI_MODEL=deepseek-chat`（不要用 `deepseek-reasoner`，它不支持本程序所需的 JSON 输出模式）。凭据仅留在服务端。画像页需选择 1–30 篇原文并勾选同意发送，才会请求外部服务。所有观察均作为未经人工确认的推断展示，原文引用必须逐字匹配。画像包含多维度能力评分（雷达图，0–100 分）、分主题的见解演变时间线与盲点/张力；画像至少引用两篇，思想变化至少引用两个不同日期的原文。引用存在并不能证明推断正确，需要人工阅读核对。
 
-最新分析保存在被 Git 忽略的 `data/analysis.json`。源文内容变化会标记结果过期；新增文章不会自动重跑。当前只保留最新一次结果，备份分析需单独复制该文件。摘要与归类已在 22 篇真实公众号文章上用 DeepSeek 跑通一次，但引用与归类质量仍需人工阅读核对。
+最新分析保存在被 Git 忽略的 `data/analysis.json`。源文内容变化会标记结果过期；新增文章不会自动重跑。当前只保留最新一次结果，备份分析需单独复制该文件。摘要、主题、维度评分与思想变化已在 22 篇真实公众号文章上用 DeepSeek 跑通一次，但引用与归类质量仍需人工阅读核对。
 - 正式生产环境的浏览器验收、备份恢复及运维配置。
 
 真实文本与分析结果不要提交到公开 GitHub 仓库。隐藏入口并不等于访问控制。
