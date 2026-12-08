@@ -1,0 +1,27 @@
+# Render Blueprint — 一键部署个人成长图书馆（云端模式）。
+# 用法：render.com 登录后 → New → Blueprint → 连接本仓库 → 一路下一步。
+# AI_API_KEY 用 sync:false 标记为密钥，部署时在 Render 面板里手动填入（绝不上传到仓库）。
+services:
+  - type: web
+    name: personal-library
+    runtime: node
+    plan: free
+    buildCommand: "echo 'zero-dependency app — nothing to build'"
+    startCommand: node server.mjs
+    envVars:
+      - key: LIBRARY_MODE
+        value: supabase
+      - key: SUPABASE_URL
+        value: https://semhucbyrqvtljmqfyxd.supabase.co
+      - key: SUPABASE_PUBLISHABLE_KEY
+        value: sb_publishable_3vwq3MqylGke5M8BuyZ0Pw_O0ZcZBem
+      - key: AI_ENDPOINT
+        value: https://api.deepseek.com/
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_MODEL
+        value: deepseek-chat
+      - key: HOST
+        value: 0.0.0.0
+      - key: BASE_PATH
+        value: /library

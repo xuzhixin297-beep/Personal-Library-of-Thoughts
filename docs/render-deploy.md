@@ -2,6 +2,15 @@
 
 把本图书馆部署到 [Render](https://render.com) 免费额度，数据存 Supabase，AI 分析走 DeepSeek。上线后得到一个只有你知道的隐藏网址，不接主站导航。
 
+## 0. 一键蓝图（推荐）
+仓库里已放好 `render.yaml`，绝大多数配置都替你填好了（Supabase 地址/key、AI 地址/模型、HOST、BASE_PATH）。三步：
+
+1. render.com 用 GitHub 登录 → **New** → **Blueprint**。
+2. 连接 `xuzhixin297-beep/Personal-Library-of-Thoughts`，Render 自动读取 `render.yaml` 生成服务。
+3. 唯一要手动填的是 **`AI_API_KEY`**（部署页会提示，把本地 `.env` 里的 `AI_API_KEY` 贴进去）。其余点 **Apply** / **Create**。
+
+等状态变 **Live**，跳到下面第 4 节做迁移。若想完全手动配置，继续看第 1–3 节。
+
 ## 前置
 Supabase 三步已完成：**建表 → 创建 Auth 账号 → 把 UID 写入 `private.library_owner_allowlist`**。
 
