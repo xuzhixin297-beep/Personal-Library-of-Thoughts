@@ -8,7 +8,7 @@ const entries = () => [
   { id:'b', title:'近期笔记', body:'我现在重视质量，也坚持记录。', publishedAt:'2024-02-29' }
 ];
 const evidence = () => [{entryId:'a',quote:'重视速度'},{entryId:'b',quote:'重视质量'}];
-const result = () => ({summary:'记录显示关注点从速度转向质量。', dimensions:[{name:'思想深度',score:70,evidence:[{entryId:'a',quote:'重视速度'}]},{name:'论证严密性',score:60,evidence:[{entryId:'a',quote:'先完成'}]},{name:'语言表达',score:80,evidence:[{entryId:'a',quote:'再说'}]},{name:'结构逻辑',score:65,evidence:[{entryId:'a',quote:'我以前'}]},{name:'批判与反思',score:72,evidence:[{entryId:'a',quote:'完成再说'}]}], topics:[{name:'工作选择',evidence:evidence()}], evolutions:[{name:'工作选择',stages:[{entryId:'a',insight:'早期更看重速度。'},{entryId:'b',insight:'近期转向重视质量。'}]}], profile:[{claim:'两篇记录均反思工作选择。',evidence:evidence()}], changes:[{claim:'关注点从速度转向质量。',evidence:evidence()}], blindSpots:[{claim:'尚未解释转变的原因。',evidence:[{entryId:'a',quote:'重视速度'}]}], relations:[{claim:'两篇记录构成对工作选择的一贯反思。',evidence:evidence()}], system:[{claim:'以第一人称反思工作方式。',evidence:[{entryId:'a',quote:'重视速度'}]}]});
+const result = () => ({summary:'记录显示关注点从速度转向质量。', dimensions:[{name:'思想深度',score:70,evidence:[{entryId:'a',quote:'重视速度'}]},{name:'论证严密性',score:60,evidence:[{entryId:'a',quote:'先完成'}]},{name:'语言表达',score:80,evidence:[{entryId:'a',quote:'再说'}]},{name:'结构逻辑',score:65,evidence:[{entryId:'a',quote:'我以前'}]},{name:'批判与反思',score:72,evidence:[{entryId:'a',quote:'完成再说'}]}], perArticle:[{entryId:'a',summary:'早期注重速度。',dimensions:[{name:'思想深度',score:70},{name:'论证严密性',score:60},{name:'语言表达',score:80},{name:'结构逻辑',score:65},{name:'批判与反思',score:72}]},{entryId:'b',summary:'近期转向质量。',dimensions:[{name:'思想深度',score:65},{name:'论证严密性',score:70},{name:'语言表达',score:75},{name:'结构逻辑',score:80},{name:'批判与反思',score:68}]}], topics:[{name:'工作选择',evidence:evidence()}], evolutions:[{name:'工作选择',stages:[{entryId:'a',insight:'早期更看重速度。'},{entryId:'b',insight:'近期转向重视质量。'}]}], profile:[{claim:'两篇记录均反思工作选择。',evidence:evidence()}], changes:[{claim:'关注点从速度转向质量。',evidence:evidence()}], blindSpots:[{claim:'尚未解释转变的原因。',evidence:[{entryId:'a',quote:'重视速度'}]}], relations:[{claim:'两篇记录构成对工作选择的一贯反思。',evidence:evidence()}], system:[{claim:'以第一人称反思工作方式。',evidence:[{entryId:'a',quote:'重视速度'}]}]});
 const response = value => new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(value)}}]}));
 const options = (extra = {}) => ({endpoint:'https://ai.example/v1',apiKey:'test-secret',model:'test-model',fetchImpl:async()=>response(result()),...extra});
 const rejectsCode = (promise, code, status) => assert.rejects(promise, error => error instanceof AnalysisError && error.code === code && (status === undefined || error.status === status));
@@ -144,6 +144,21 @@ test('validates relations and system sections', async () => {
   assert.equal((await analyzeEntries([entries()[0]],options({fetchImpl:async()=>response(sysOnly)}))).system.length,1);
 });
 
+test('validates per-article scores: canonical order, date sort, drops unknown and incomplete', async () => {
+  const out = await analyzeEntries(entries(), options());
+  assert.equal(out.perArticle.length, 2);
+  assert.deepEqual(out.perArticle[0], {entryId:'a', title:'早期笔记', date:'2023-01-01', summary:'早期注重速度。', dimensions:[{name:'思想深度',score:70},{name:'论证严密性',score:60},{name:'语言表达',score:80},{name:'结构逻辑',score:65},{name:'批判与反思',score:72}]});
+  assert.deepEqual(out.perArticle[1].dimensions.map(d=>d.name), ['思想深度','论证严密性','语言表达','结构逻辑','批判与反思']);
+  const shuffled = result(); shuffled.perArticle[0].dimensions = [shuffled.perArticle[0].dimensions[1], shuffled.perArticle[0].dimensions[0], ...shuffled.perArticle[0].dimensions.slice(2)];
+  assert.deepEqual((await analyzeEntries(entries(),options({fetchImpl:async()=>response(shuffled)}))).perArticle[0].dimensions.map(d=>d.name), ['思想深度','论证严密性','语言表达','结构逻辑','批判与反思']);
+  const unknown = result(); unknown.perArticle = [{entryId:'c',dimensions:unknown.perArticle[0].dimensions}];
+  await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(unknown)})),'AI_RESPONSE_INVALID',502);
+  const incomplete = result(); incomplete.perArticle[0].dimensions = incomplete.perArticle[0].dimensions.slice(0,4);
+  assert.equal((await analyzeEntries(entries(),options({fetchImpl:async()=>response(incomplete)}))).perArticle.length, 1);
+  const empty = result(); empty.perArticle = [];
+  await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(empty)})),'AI_RESPONSE_INVALID',502);
+});
+
 test('strict schema, Chinese descriptions and output bounds', async () => {
   const bad = [null, [], {...result(),summary:'English only'}, {...result(),summary:'中'.repeat(4001)}, {...result(),topics:[]}, {...result(),topics:Array(31).fill(result().topics[0])}, {...result(),profile:{}}];
   for (const mutate of [
@@ -210,7 +225,7 @@ test('strips serialization markers from the body sent to the model, keeps origin
     {id:'b', title:'下篇', body:'故事继续。', publishedAt:'2026-01-02'}
   ];
   const ea = {entryId:'a',quote:'故事到此'}, eb = {entryId:'b',quote:'故事继续'};
-  const modelResult = {summary:'上下两篇写故事。', dimensions:[{name:'思想深度',score:50,evidence:[ea]},{name:'论证严密性',score:55,evidence:[eb]},{name:'语言表达',score:60,evidence:[ea]},{name:'结构逻辑',score:65,evidence:[eb]},{name:'批判与反思',score:70,evidence:[ea]}], topics:[{name:'故事',evidence:[ea,eb]}], evolutions:[], profile:[{claim:'两篇都在写故事。',evidence:[ea,eb]}], changes:[], blindSpots:[], relations:[{claim:'上下篇承接。',evidence:[ea,eb]}], system:[{claim:'连载式叙事。',evidence:[ea]}]};
+  const modelResult = {summary:'上下两篇写故事。', dimensions:[{name:'思想深度',score:50,evidence:[ea]},{name:'论证严密性',score:55,evidence:[eb]},{name:'语言表达',score:60,evidence:[ea]},{name:'结构逻辑',score:65,evidence:[eb]},{name:'批判与反思',score:70,evidence:[ea]}], perArticle:[{entryId:'a',dimensions:[{name:'思想深度',score:50},{name:'论证严密性',score:55},{name:'语言表达',score:60},{name:'结构逻辑',score:65},{name:'批判与反思',score:70}]},{entryId:'b',dimensions:[{name:'思想深度',score:52},{name:'论证严密性',score:57},{name:'语言表达',score:62},{name:'结构逻辑',score:67},{name:'批判与反思',score:72}]}], topics:[{name:'故事',evidence:[ea,eb]}], evolutions:[], profile:[{claim:'两篇都在写故事。',evidence:[ea,eb]}], changes:[], blindSpots:[], relations:[{claim:'上下篇承接。',evidence:[ea,eb]}], system:[{claim:'连载式叙事。',evidence:[ea]}]};
   let sent;
   const value = await analyzeEntries(source, options({fetchImpl:async(url, init)=>{
     sent = JSON.parse(init.body).messages[1].content;

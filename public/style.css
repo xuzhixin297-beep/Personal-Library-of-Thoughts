@@ -345,3 +345,17 @@ dialog.analyzer .actions:last-child { padding-bottom: 18px; border-top: 1px soli
   .dash-card.wide { grid-column: auto; }
   .profile-cols { grid-template-columns: 1fr; }
 }
+
+/* ---- dimension timeline + per-article scores ---- */
+.dim-timeline { display: flex; flex-direction: column; gap: 12px; }
+.dim-row { display: flex; align-items: center; gap: 12px; }
+.dim-name { flex: 0 0 92px; font-size: 0.85rem; font-weight: 600; color: var(--muted); }
+.dim-chart { flex: 1; min-width: 0; width: 100%; }
+.dim-point { cursor: pointer; }
+.dim-point:hover { stroke: var(--ink); stroke-width: 2; }
+.reader-dims { margin: 0.8em 0 0; padding: 0.75em 0.9em; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--accent-soft); }
+.reader-dims h4 { margin: 0 0 0.5em; font-size: 0.95rem; color: var(--ink); }
+.reader-dim { display: flex; align-items: baseline; gap: 0.8em; padding: 0.25em 0; border-bottom: 1px dashed var(--border); }
+.reader-dim:last-child { border-bottom: 0; padding-bottom: 0; }
+.reader-dim span { font-weight: 600; white-space: nowrap; color: var(--ink); }
+.reader-dim p { margin: 0; flex: 1; text-align: right; }
