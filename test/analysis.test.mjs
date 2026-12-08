@@ -8,7 +8,7 @@ const entries = () => [
   { id:'b', title:'近期笔记', body:'我现在重视质量，也坚持记录。', publishedAt:'2024-02-29' }
 ];
 const evidence = () => [{entryId:'a',quote:'重视速度'},{entryId:'b',quote:'重视质量'}];
-const result = () => ({summary:'记录显示关注点从速度转向质量。', dimensions:[{name:'自我反思',score:70,evidence:[{entryId:'a',quote:'重视速度'}]},{name:'逻辑严密',score:60,evidence:[{entryId:'b',quote:'重视质量'}]},{name:'表达清晰',score:80,evidence:[{entryId:'a',quote:'先完成'}]}], topics:[{name:'工作选择',evidence:evidence()}], evolutions:[{name:'工作选择',stages:[{entryId:'a',insight:'早期更看重速度。'},{entryId:'b',insight:'近期转向重视质量。'}]}], profile:[{claim:'两篇记录均反思工作选择。',evidence:evidence()}], changes:[{claim:'关注点从速度转向质量。',evidence:evidence()}], blindSpots:[{claim:'尚未解释转变的原因。',evidence:[{entryId:'a',quote:'重视速度'}]}], relations:[{claim:'两篇记录构成对工作选择的一贯反思。',evidence:evidence()}], system:[{claim:'以第一人称反思工作方式。',evidence:[{entryId:'a',quote:'重视速度'}]}]});
+const result = () => ({summary:'记录显示关注点从速度转向质量。', dimensions:[{name:'思想深度',score:70,evidence:[{entryId:'a',quote:'重视速度'}]},{name:'论证严密性',score:60,evidence:[{entryId:'a',quote:'先完成'}]},{name:'语言表达',score:80,evidence:[{entryId:'a',quote:'再说'}]},{name:'结构逻辑',score:65,evidence:[{entryId:'a',quote:'我以前'}]},{name:'批判与反思',score:72,evidence:[{entryId:'a',quote:'完成再说'}]}], topics:[{name:'工作选择',evidence:evidence()}], evolutions:[{name:'工作选择',stages:[{entryId:'a',insight:'早期更看重速度。'},{entryId:'b',insight:'近期转向重视质量。'}]}], profile:[{claim:'两篇记录均反思工作选择。',evidence:evidence()}], changes:[{claim:'关注点从速度转向质量。',evidence:evidence()}], blindSpots:[{claim:'尚未解释转变的原因。',evidence:[{entryId:'a',quote:'重视速度'}]}], relations:[{claim:'两篇记录构成对工作选择的一贯反思。',evidence:evidence()}], system:[{claim:'以第一人称反思工作方式。',evidence:[{entryId:'a',quote:'重视速度'}]}]});
 const response = value => new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(value)}}]}));
 const options = (extra = {}) => ({endpoint:'https://ai.example/v1',apiKey:'test-secret',model:'test-model',fetchImpl:async()=>response(result()),...extra});
 const rejectsCode = (promise, code, status) => assert.rejects(promise, error => error instanceof AnalysisError && error.code === code && (status === undefined || error.status === status));
@@ -105,18 +105,27 @@ test('drops profile claims with one entry and changes claims without two dates, 
   await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(none)})),'AI_RESPONSE_INVALID',502);
 });
 
-test('validates dimensions, evolutions and blindSpots', async () => {
+test('fixes dimension axes to the five canonical names, reorders them, and rejects missing/renamed axes', async () => {
   const out = await analyzeEntries(entries(),options());
-  assert.equal(out.dimensions.length,3);
-  assert.deepEqual(out.dimensions[0],{name:'自我反思',score:70,evidence:[{entryId:'a',quote:'重视速度'}]});
+  assert.equal(out.dimensions.length,5);
+  assert.deepEqual(out.dimensions.map(d=>d.name),['思想深度','论证严密性','语言表达','结构逻辑','批判与反思']);
+  assert.deepEqual(out.dimensions[0],{name:'思想深度',score:70,evidence:[{entryId:'a',quote:'重视速度'}]});
+  const shuffled = result(); shuffled.dimensions = [shuffled.dimensions[1], shuffled.dimensions[0], ...shuffled.dimensions.slice(2)];
+  assert.deepEqual((await analyzeEntries(entries(),options({fetchImpl:async()=>response(shuffled)}))).dimensions.map(d=>d.name),['思想深度','论证严密性','语言表达','结构逻辑','批判与反思']);
+  const missing = result(); missing.dimensions = missing.dimensions.slice(0,4);
+  await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(missing)})),'AI_RESPONSE_INVALID',502);
+  const renamed = result(); renamed.dimensions[0].name='深度';
+  await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(renamed)})),'AI_RESPONSE_INVALID',502);
+  const dropScore = result(); dropScore.dimensions[0].score='高';
+  await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(dropScore)})),'AI_RESPONSE_INVALID',502);
+});
+
+test('validates evolutions and blindSpots', async () => {
+  const out = await analyzeEntries(entries(),options());
   assert.equal(out.evolutions.length,1);
   assert.deepEqual(out.evolutions[0].stages.map(s=>s.entryId),['a','b']);
   assert.equal(out.evolutions[0].stages[0].insight,'早期更看重速度。');
   assert.equal(out.blindSpots[0].claim,'尚未解释转变的原因。');
-  const dropScore = result(); dropScore.dimensions[0].score='高';
-  assert.equal((await analyzeEntries(entries(),options({fetchImpl:async()=>response(dropScore)}))).dimensions.length,2);
-  const allBad = result(); allBad.dimensions=[{name:'维度',score:150,evidence:evidence()},{name:'维度2',score:-1,evidence:evidence()},{name:'维度3',score:90,evidence:[{entryId:'a',quote:'不存在'}]}];
-  await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(allBad)})),'AI_RESPONSE_INVALID',502);
   const oneStage = result(); oneStage.evolutions[0].stages=[{entryId:'a',insight:'早期。'},{entryId:'unknown',insight:'无效。'}];
   assert.deepEqual((await analyzeEntries(entries(),options({fetchImpl:async()=>response(oneStage)}))).evolutions,[]);
   const onlyBlind = result(); onlyBlind.blindSpots=[{claim:'单篇证据即可。',evidence:[{entryId:'a',quote:'重视速度'}]}];
@@ -201,7 +210,7 @@ test('strips serialization markers from the body sent to the model, keeps origin
     {id:'b', title:'下篇', body:'故事继续。', publishedAt:'2026-01-02'}
   ];
   const ea = {entryId:'a',quote:'故事到此'}, eb = {entryId:'b',quote:'故事继续'};
-  const modelResult = {summary:'上下两篇写故事。', dimensions:[{name:'叙事',score:50,evidence:[ea]},{name:'结构',score:60,evidence:[eb]},{name:'语言',score:70,evidence:[ea]}], topics:[{name:'故事',evidence:[ea,eb]}], evolutions:[], profile:[{claim:'两篇都在写故事。',evidence:[ea,eb]}], changes:[], blindSpots:[], relations:[{claim:'上下篇承接。',evidence:[ea,eb]}], system:[{claim:'连载式叙事。',evidence:[ea]}]};
+  const modelResult = {summary:'上下两篇写故事。', dimensions:[{name:'思想深度',score:50,evidence:[ea]},{name:'论证严密性',score:55,evidence:[eb]},{name:'语言表达',score:60,evidence:[ea]},{name:'结构逻辑',score:65,evidence:[eb]},{name:'批判与反思',score:70,evidence:[ea]}], topics:[{name:'故事',evidence:[ea,eb]}], evolutions:[], profile:[{claim:'两篇都在写故事。',evidence:[ea,eb]}], changes:[], blindSpots:[], relations:[{claim:'上下篇承接。',evidence:[ea,eb]}], system:[{claim:'连载式叙事。',evidence:[ea]}]};
   let sent;
   const value = await analyzeEntries(source, options({fetchImpl:async(url, init)=>{
     sent = JSON.parse(init.body).messages[1].content;
