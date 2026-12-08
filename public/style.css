@@ -203,11 +203,16 @@ header { display: flex; align-items: center; justify-content: space-between; mar
 .topic-card p { color: var(--muted); font-size: 0.85rem; margin: 0; }
 .topic-detail { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 8px; }
 .topic-detail blockquote { font-size: 0.86rem; }
+.topic-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.topic-card-head .entry-title { font-size: 1.02rem; }
+.topic-card-head .evidence { flex-shrink: 0; }
+.profile-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+.profile-cols .panel { margin: 0; }
 
 /* ---- dashboard (profile) ---- */
-.dashboard { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; margin: 8px 0; align-items: start; }
+.dashboard { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin: 8px 0; align-items: start; }
 .dash-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; align-self: start; }
-.dash-card.wide { grid-column: 1 / -1; }
+.dash-card.wide { grid-column: span 2; }
 .dash-head { display: flex; align-items: center; gap: 10px; width: 100%; background: none; border: none; text-align: left; padding: 14px 16px; cursor: pointer; font-size: 1rem; color: var(--ink); }
 .dash-head:hover { background: var(--accent-soft); }
 .dash-title { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
@@ -293,6 +298,7 @@ dialog button[type="submit"]:disabled { opacity: 0.55; cursor: default; }
 .compare-col h3 { margin: 0 0 4px; font-size: 1rem; font-weight: 600; }
 .compare-col .meta { color: var(--muted); font-size: 0.78rem; margin: 0 0 8px; }
 .compare-col blockquote { font-size: 0.88rem; margin: 8px 0 0; }
+.compare-body { white-space: pre-wrap; font-family: var(--serif); font-size: 0.86rem; line-height: 1.75; max-height: 40vh; overflow-y: auto; margin-top: 10px; padding-right: 4px; }
 .compare-shared { font-size: 0.86rem; color: var(--muted); border-top: 1px solid var(--border); padding-top: 10px; margin-top: 12px; }
 
 /* ---- notice ---- */
@@ -328,4 +334,5 @@ dialog.analyzer .actions:last-child { padding-bottom: 18px; border-top: 1px soli
   .form-row { grid-template-columns: 1fr; }
   .compare-col { width: min(240px, 78vw); }
   .dash-card.wide { grid-column: auto; }
+  .profile-cols { grid-template-columns: 1fr; }
 }
