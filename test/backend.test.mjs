@@ -147,7 +147,7 @@ test('concurrent writes serialize without losing entries; imported fields cannot
 });
 test('AI HTTP flow persists evidence, requires consent and marks edited sources stale', async t => {
   let calls=0;
-  const f=await fixture(t,{analysisConfig:{endpoint:'https://ai.example/v1',apiKey:'mock',model:'mock',fetchImpl:async()=>{calls++;return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({summary:'测试概述',dimensions:[{name:'反思',score:60,evidence:[{entryId:f.store.entries[0].id,quote:'认真记录'}]},{name:'逻辑',score:50,evidence:[{entryId:f.store.entries[0].id,quote:'认真记录'}]},{name:'表达',score:70,evidence:[{entryId:f.store.entries[0].id,quote:'认真记录'}]}],topics:[{name:'成长',evidence:[{entryId:f.store.entries[0].id,quote:'认真记录'}]}],evolutions:[],profile:[],changes:[],blindSpots:[]})}}]}));}}});
+  const f=await fixture(t,{analysisConfig:{endpoint:'https://ai.example/v1',apiKey:'mock',model:'mock',fetchImpl:async()=>{calls++;return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({summary:'测试概述',dimensions:[{name:'反思',score:60,evidence:[{entryId:f.store.entries[0].id,quote:'认真记录'}]},{name:'逻辑',score:50,evidence:[{entryId:f.store.entries[0].id,quote:'认真记录'}]},{name:'表达',score:70,evidence:[{entryId:f.store.entries[0].id,quote:'认真记录'}]}],topics:[{name:'成长',evidence:[{entryId:f.store.entries[0].id,quote:'认真记录'}]}],evolutions:[],profile:[],changes:[],blindSpots:[],relations:[],system:[]})}}]}));}}});
   await f.login(); const saved=await f.store.add(entry());
   assert.equal((await f.request('analysis','POST',{entryIds:[saved.id]})).status,400); assert.equal(calls,0);
   const response=await f.request('analysis','POST',{entryIds:[saved.id],consent:true}); assert.equal(response.status,200);

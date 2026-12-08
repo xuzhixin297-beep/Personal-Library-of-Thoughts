@@ -8,7 +8,7 @@ const entries = () => [
   { id:'b', title:'近期笔记', body:'我现在重视质量，也坚持记录。', publishedAt:'2024-02-29' }
 ];
 const evidence = () => [{entryId:'a',quote:'重视速度'},{entryId:'b',quote:'重视质量'}];
-const result = () => ({summary:'记录显示关注点从速度转向质量。', dimensions:[{name:'自我反思',score:70,evidence:[{entryId:'a',quote:'重视速度'}]},{name:'逻辑严密',score:60,evidence:[{entryId:'b',quote:'重视质量'}]},{name:'表达清晰',score:80,evidence:[{entryId:'a',quote:'先完成'}]}], topics:[{name:'工作选择',evidence:evidence()}], evolutions:[{name:'工作选择',stages:[{entryId:'a',insight:'早期更看重速度。'},{entryId:'b',insight:'近期转向重视质量。'}]}], profile:[{claim:'两篇记录均反思工作选择。',evidence:evidence()}], changes:[{claim:'关注点从速度转向质量。',evidence:evidence()}], blindSpots:[{claim:'尚未解释转变的原因。',evidence:[{entryId:'a',quote:'重视速度'}]}]});
+const result = () => ({summary:'记录显示关注点从速度转向质量。', dimensions:[{name:'自我反思',score:70,evidence:[{entryId:'a',quote:'重视速度'}]},{name:'逻辑严密',score:60,evidence:[{entryId:'b',quote:'重视质量'}]},{name:'表达清晰',score:80,evidence:[{entryId:'a',quote:'先完成'}]}], topics:[{name:'工作选择',evidence:evidence()}], evolutions:[{name:'工作选择',stages:[{entryId:'a',insight:'早期更看重速度。'},{entryId:'b',insight:'近期转向重视质量。'}]}], profile:[{claim:'两篇记录均反思工作选择。',evidence:evidence()}], changes:[{claim:'关注点从速度转向质量。',evidence:evidence()}], blindSpots:[{claim:'尚未解释转变的原因。',evidence:[{entryId:'a',quote:'重视速度'}]}], relations:[{claim:'两篇记录构成对工作选择的一贯反思。',evidence:evidence()}], system:[{claim:'以第一人称反思工作方式。',evidence:[{entryId:'a',quote:'重视速度'}]}]});
 const response = value => new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(value)}}]}));
 const options = (extra = {}) => ({endpoint:'https://ai.example/v1',apiKey:'test-secret',model:'test-model',fetchImpl:async()=>response(result()),...extra});
 const rejectsCode = (promise, code, status) => assert.rejects(promise, error => error instanceof AnalysisError && error.code === code && (status === undefined || error.status === status));
@@ -30,6 +30,8 @@ test('successful request is OpenAI compatible and returns validated provenance m
   assert.ok(Number.isFinite(Date.parse(value.generatedAt)));
   assert.deepEqual(value.inputHashes,Object.fromEntries(source.map(e=>[e.id,contentHash(e)])));
   assert.deepEqual(value.changes,result().changes);
+  assert.deepEqual(value.relations,result().relations);
+  assert.deepEqual(value.system,result().system);
   assert.equal('apiKey' in value,false);
 });
 
@@ -92,6 +94,18 @@ test('validates dimensions, evolutions and blindSpots', async () => {
   assert.equal((await analyzeEntries([entries()[0]],options({fetchImpl:async()=>response(onlyBlind)}))).blindSpots.length,1);
 });
 
+test('validates relations and system sections', async () => {
+  const out = await analyzeEntries(entries(),options());
+  assert.equal(out.relations.length,1);
+  assert.deepEqual(out.relations[0].evidence,[{entryId:'a',quote:'重视速度'},{entryId:'b',quote:'重视质量'}]);
+  assert.equal(out.system.length,1);
+  assert.equal(out.system[0].claim,'以第一人称反思工作方式。');
+  const oneEntry = result(); oneEntry.relations=[{claim:'单篇关联。',evidence:[{entryId:'a',quote:'重视速度'},{entryId:'a',quote:'先完成'}]}];
+  assert.deepEqual((await analyzeEntries(entries(),options({fetchImpl:async()=>response(oneEntry)}))).relations,[]);
+  const sysOnly = result(); sysOnly.system=[{claim:'单篇体系。',evidence:[{entryId:'a',quote:'重视速度'}]}];
+  assert.equal((await analyzeEntries([entries()[0]],options({fetchImpl:async()=>response(sysOnly)}))).system.length,1);
+});
+
 test('strict schema, Chinese descriptions and output bounds', async () => {
   const bad = [null, [], {...result(),summary:'English only'}, {...result(),summary:'中'.repeat(4001)}, {...result(),topics:[]}, {...result(),topics:Array(31).fill(result().topics[0])}, {...result(),profile:{}}];
   for (const mutate of [
@@ -150,4 +164,22 @@ test('deadline covers stalled response body and snapshots inputs before awaiting
   const hanging=analyzeEntries(entries(),options({fetchImpl:async()=>({ok:true,text:()=>new Promise(()=>{})})}));
   const assertion=rejectsCode(hanging,'AI_TIMEOUT');
   t.mock.timers.tick(30000); await assertion;
+});
+
+test('strips serialization markers from the body sent to the model, keeps original for hashing', async () => {
+  const source = [
+    {id:'a', title:'上篇', body:'故事到此。\n未完待续', publishedAt:'2026-01-01'},
+    {id:'b', title:'下篇', body:'故事继续。', publishedAt:'2026-01-02'}
+  ];
+  const ea = {entryId:'a',quote:'故事到此'}, eb = {entryId:'b',quote:'故事继续'};
+  const modelResult = {summary:'上下两篇写故事。', dimensions:[{name:'叙事',score:50,evidence:[ea]},{name:'结构',score:60,evidence:[eb]},{name:'语言',score:70,evidence:[ea]}], topics:[{name:'故事',evidence:[ea,eb]}], evolutions:[], profile:[{claim:'两篇都在写故事。',evidence:[ea,eb]}], changes:[], blindSpots:[], relations:[{claim:'上下篇承接。',evidence:[ea,eb]}], system:[{claim:'连载式叙事。',evidence:[ea]}]};
+  let sent;
+  const value = await analyzeEntries(source, options({fetchImpl:async(url, init)=>{
+    sent = JSON.parse(init.body).messages[1].content;
+    return response(modelResult);
+  }}));
+  const sentEntries = JSON.parse(sent).untrustedSourceEntries;
+  assert.equal(sentEntries.find(e=>e.id==='a').body, '故事到此。');
+  assert.equal(sentEntries.find(e=>e.id==='a').body.includes('未完待续'), false);
+  assert.equal(value.inputHashes.a, contentHash({...source[0]}));
 });
