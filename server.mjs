@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
-import { analyzeEntries, computeDimensions } from './lib/analysis.mjs';
+import { analyzeEntries, computeAllDimensions } from './lib/analysis.mjs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
@@ -54,6 +54,35 @@ export async function createApp(options = {}) {
   const analysisConfig = options.analysisConfig ?? { endpoint:process.env.AI_ENDPOINT, apiKey:process.env.AI_API_KEY, model:process.env.AI_MODEL, timeoutMs:90000 };
   const analysisEnabled = Boolean(analysisConfig.endpoint && analysisConfig.apiKey && analysisConfig.model);
   const analysisState = () => ({ enabled:analysisEnabled, model:analysisEnabled ? analysisConfig.model : null, analyzing, analysis, stale:Boolean(analysis && Object.entries(analysis.inputHashes).some(([id,hash]) => store.entries.find(e => e.id === id)?.hash !== hash)) });
+  const mergeKeyed = (prevList, nextList, key) => {
+    const map = new Map();
+    for (const item of [...(Array.isArray(prevList) ? prevList : []), ...(Array.isArray(nextList) ? nextList : [])]) {
+      if (!item || typeof item[key] !== 'string' || !item[key]) continue;
+      const k = item[key];
+      const existing = map.get(k);
+      if (!existing) { map.set(k, { ...item, evidence: [...(Array.isArray(item.evidence) ? item.evidence : [])] }); continue; }
+      const seen = new Set((existing.evidence ?? []).map(ev => JSON.stringify([ev?.entryId, ev?.quote])));
+      for (const ev of item.evidence ?? []) {
+        const id = JSON.stringify([ev?.entryId, ev?.quote]);
+        if (!seen.has(id)) { existing.evidence.push(ev); seen.add(id); }
+      }
+    }
+    return [...map.values()];
+  };
+  const mergeEvolutions = (prevList, nextList) => {
+    const map = new Map();
+    for (const evo of [...(Array.isArray(prevList) ? prevList : []), ...(Array.isArray(nextList) ? nextList : [])]) {
+      if (!evo || typeof evo.name !== 'string' || !evo.name) continue;
+      if (!map.has(evo.name)) map.set(evo.name, { name: evo.name, stages: [] });
+      const stages = map.get(evo.name).stages;
+      const seen = new Set(stages.map(s => s?.entryId));
+      for (const st of evo.stages ?? []) {
+        if (!st || typeof st.entryId !== 'string' || seen.has(st.entryId)) continue;
+        stages.push(st); seen.add(st.entryId);
+      }
+    }
+    return [...map.values()].map(evo => ({ ...evo, stages: evo.stages.sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '')) }));
+  };
   async function incrementalAnalysis(all, prev, entryIds) {
     const prevHashes = prev?.inputHashes && typeof prev.inputHashes === 'object' ? prev.inputHashes : {};
     const needsFullText = all.filter(entry => prevHashes[entry.id] === undefined || prevHashes[entry.id] !== entry.hash);
@@ -62,14 +91,21 @@ export async function createApp(options = {}) {
     const fullText = [...new Map([...needsFullText, ...explicit].map(entry => [entry.id, entry])).values()];
     if (!fullText.length) throw new AppError('没有新文章需要分析；如需全量重算，请勾选需要重新阅读的原文');
     if (fullText.length > 100) throw new AppError('本次需全文阅读的原文超过100篇，请分批');
-    const index = all.map(entry => ({ id: entry.id, title: entry.title, publishedAt: entry.publishedAt ?? '' }));
+    const index = all.map(entry => ({ id: entry.id, title: entry.title, publishedAt: entry.publishedAt ?? '', sourceType: entry.sourceType ?? 'note' }));
     const result = await analyzeEntries(structuredClone(fullText), analysisConfig, { history: prev, index });
     const merged = new Map();
     for (const art of [...(Array.isArray(prev?.perArticle) ? prev.perArticle : []), ...(Array.isArray(result.perArticle) ? result.perArticle : [])]) {
       if (art && typeof art.entryId === 'string') merged.set(art.entryId, art);
     }
     result.perArticle = [...merged.values()].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
-    result.dimensions = computeDimensions(result.perArticle);
+    Object.assign(result, computeAllDimensions(result.perArticle));
+    result.topics = mergeKeyed(prev?.topics, result.topics, 'name');
+    result.profile = mergeKeyed(prev?.profile, result.profile, 'claim');
+    result.changes = mergeKeyed(prev?.changes, result.changes, 'claim');
+    result.blindSpots = mergeKeyed(prev?.blindSpots, result.blindSpots, 'claim');
+    result.relations = mergeKeyed(prev?.relations, result.relations, 'claim');
+    result.system = mergeKeyed(prev?.system, result.system, 'claim');
+    result.evolutions = mergeEvolutions(prev?.evolutions, result.evolutions);
     result.inputHashes = { ...prevHashes, ...result.inputHashes };
     return result;
   }

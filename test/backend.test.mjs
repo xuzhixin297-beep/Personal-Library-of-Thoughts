@@ -167,7 +167,7 @@ test('concurrent writes serialize without losing entries; imported fields cannot
 });
 test('AI HTTP flow persists evidence, requires consent and marks edited sources stale', async t => {
   let calls=0;
-  const f=await fixture(t,{analysisConfig:{endpoint:'https://ai.example/v1',apiKey:'mock',model:'mock',fetchImpl:async()=>{calls++;return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({summary:'测试概述',dimensions:[{name:'思想深度',score:60,evidence:[{entryId:f.store.entries[0].id,quote:'认真记录'}]},{name:'论证严密性',score:55,evidence:[{entryId:f.store.entries[0].id,quote:'认真记录'}]},{name:'语言表达',score:70,evidence:[{entryId:f.store.entries[0].id,quote:'认真记录'}]},{name:'结构逻辑',score:65,evidence:[{entryId:f.store.entries[0].id,quote:'认真记录'}]},{name:'批判与反思',score:50,evidence:[{entryId:f.store.entries[0].id,quote:'认真记录'}]}],perArticle:[{entryId:f.store.entries[0].id,dimensions:[{name:'思想深度',score:60},{name:'论证严密性',score:55},{name:'语言表达',score:70},{name:'结构逻辑',score:65},{name:'批判与反思',score:50}]}],topics:[{name:'成长',evidence:[{entryId:f.store.entries[0].id,quote:'认真记录'}]}],evolutions:[],profile:[],changes:[],blindSpots:[],relations:[],system:[]})}}]}));}}});
+  const f=await fixture(t,{analysisConfig:{endpoint:'https://ai.example/v1',apiKey:'mock',model:'mock',fetchImpl:async()=>{calls++;return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({summary:'测试概述',perArticle:[{entryId:f.store.entries[0].id,dimensions:[{name:'思想深度',score:60},{name:'自我觉察',score:55},{name:'逻辑连贯性',score:70},{name:'表达真诚度',score:65},{name:'反思与成长',score:50}]}],topics:[{name:'成长',evidence:[{entryId:f.store.entries[0].id,quote:'认真记录'}]}],evolutions:[],profile:[],changes:[],blindSpots:[],relations:[],system:[]})}}]}));}}});
   await f.login(); const saved=await f.store.add(entry());
   assert.equal((await f.request('analysis','POST',{entryIds:[saved.id]})).status,400); assert.equal(calls,0);
   const response=await f.request('analysis','POST',{entryIds:[saved.id],consent:true}); assert.equal(response.status,200);
@@ -183,7 +183,7 @@ test('AI HTTP flow persists evidence, requires consent and marks edited sources 
 test('incremental analysis sends only new full-text entries and merges inputHashes', async t => {
   const sent = [];
   let calls = 0;
-  const makeResult = id => ({summary:'测试概述',dimensions:[{name:'思想深度',score:60,evidence:[{entryId:id,quote:'认真记录'}]},{name:'论证严密性',score:55,evidence:[{entryId:id,quote:'认真记录'}]},{name:'语言表达',score:70,evidence:[{entryId:id,quote:'认真记录'}]},{name:'结构逻辑',score:65,evidence:[{entryId:id,quote:'认真记录'}]},{name:'批判与反思',score:50,evidence:[{entryId:id,quote:'认真记录'}]}],perArticle:[{entryId:id,dimensions:[{name:'思想深度',score:60},{name:'论证严密性',score:55},{name:'语言表达',score:70},{name:'结构逻辑',score:65},{name:'批判与反思',score:50}]}],topics:[{name:'成长',evidence:[{entryId:id,quote:'认真记录'}]}],evolutions:[],profile:[],changes:[],blindSpots:[],relations:[],system:[]});
+  const makeResult = id => ({summary:'测试概述',perArticle:[{entryId:id,dimensions:[{name:'思想深度',score:60},{name:'自我觉察',score:55},{name:'逻辑连贯性',score:70},{name:'表达真诚度',score:65},{name:'反思与成长',score:50}]}],topics:[{name:'成长',evidence:[{entryId:id,quote:'认真记录'}]}],evolutions:[],profile:[],changes:[],blindSpots:[],relations:[],system:[]});
   const f = await fixture(t, {analysisConfig:{endpoint:'https://ai.example/v1',apiKey:'mock',model:'mock',fetchImpl:async(url, init)=>{
     calls++;
     const content = JSON.parse(JSON.parse(init.body).messages[1].content);
@@ -205,7 +205,37 @@ test('incremental analysis sends only new full-text entries and merges inputHash
   assert.deepEqual(Object.keys(status.analysis.inputHashes).sort(),[first.id,second.id].sort());
   assert.equal(status.analysis.perArticle.length,2);
   assert.deepEqual(status.analysis.perArticle.map(a=>a.entryId).sort(),[first.id,second.id].sort());
-  assert.equal(status.analysis.dimensions[0].evidence.length,2);
+  assert.equal(status.analysis.noteDimensions[0].evidence.length,2);
+});
+test('incremental analysis accumulates topics and evolutions across batches', async t => {
+  let calls = 0;
+  const makeResult = (ids, tag) => ({
+    summary:'测试概述',
+    perArticle: ids.map(id => ({entryId:id, dimensions:[{name:'思想深度',score:60},{name:'自我觉察',score:55},{name:'逻辑连贯性',score:70},{name:'表达真诚度',score:65},{name:'反思与成长',score:50}]})),
+    topics:[{name:`${tag}主题`, evidence: ids.map(id => ({entryId:id, quote:'认真记录'}))}],
+    evolutions:[{name:`${tag}演变`, stages: ids.map(id => ({entryId:id, insight:`${tag}阶段`}))}],
+    profile:[], changes:[], blindSpots:[], relations:[], system:[]
+  });
+  const f = await fixture(t, {analysisConfig:{endpoint:'https://ai.example/v1',apiKey:'mock',model:'mock',fetchImpl:async(url, init)=>{
+    calls++;
+    const content = JSON.parse(JSON.parse(init.body).messages[1].content);
+    const ids = content.untrustedSourceEntries.map(e => e.id);
+    return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(makeResult(ids, calls===1 ? '早期' : '近期'))}}]}));
+  }}});
+  await f.login();
+  const a1 = await f.store.add(entry({body:'第一批第一篇，认真记录。'}));
+  const a2 = await f.store.add(entry({body:'第一批第二篇，认真记录。'}));
+  await f.request('analysis','POST',{consent:true});
+  const b1 = await f.store.add(entry({body:'第二批第一篇，认真记录。'}));
+  const b2 = await f.store.add(entry({body:'第二批第二篇，认真记录。'}));
+  await f.request('analysis','POST',{consent:true});
+  const status = await (await f.request('analysis')).json();
+  assert.equal(calls,2);
+  assert.deepEqual(status.analysis.topics.map(x=>x.name).sort(),['早期主题','近期主题']);
+  assert.deepEqual(status.analysis.evolutions.map(x=>x.name).sort(),['早期演变','近期演变']);
+  const early = status.analysis.evolutions.find(x=>x.name==='早期演变');
+  assert.equal(early.stages.length,2);
+  assert.deepEqual(early.stages.map(s=>s.entryId).sort(),[a1.id,a2.id].sort());
 });
 test('production cookies are Secure', async t => {
   const f = await fixture(t,{production:true});

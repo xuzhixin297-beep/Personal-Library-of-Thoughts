@@ -4,11 +4,11 @@ import { analyzeEntries, AnalysisError } from '../lib/analysis.mjs';
 import { contentHash } from '../lib/store.mjs';
 
 const entries = () => [
-  { id:'a', title:'早期笔记', body:'我以前重视速度，先完成再说。', publishedAt:'2023-01-01' },
-  { id:'b', title:'近期笔记', body:'我现在重视质量，也坚持记录。', publishedAt:'2024-02-29' }
+  { id:'a', title:'早期笔记', body:'我以前重视速度，先完成再说。', publishedAt:'2023-01-01', sourceType:'note' },
+  { id:'b', title:'近期笔记', body:'我现在重视质量，也坚持记录。', publishedAt:'2024-02-29', sourceType:'note' }
 ];
 const evidence = () => [{entryId:'a',quote:'重视速度'},{entryId:'b',quote:'重视质量'}];
-const result = () => ({summary:'记录显示关注点从速度转向质量。', dimensions:[{name:'思想深度',score:70,evidence:[{entryId:'a',quote:'重视速度'}]},{name:'论证严密性',score:60,evidence:[{entryId:'a',quote:'先完成'}]},{name:'语言表达',score:80,evidence:[{entryId:'a',quote:'再说'}]},{name:'结构逻辑',score:65,evidence:[{entryId:'a',quote:'我以前'}]},{name:'批判与反思',score:72,evidence:[{entryId:'a',quote:'完成再说'}]}], perArticle:[{entryId:'a',summary:'早期注重速度。',dimensions:[{name:'思想深度',score:70},{name:'论证严密性',score:60},{name:'语言表达',score:80},{name:'结构逻辑',score:65},{name:'批判与反思',score:72}]},{entryId:'b',summary:'近期转向质量。',dimensions:[{name:'思想深度',score:65},{name:'论证严密性',score:70},{name:'语言表达',score:75},{name:'结构逻辑',score:80},{name:'批判与反思',score:68}]}], topics:[{name:'工作选择',evidence:evidence()}], evolutions:[{name:'工作选择',stages:[{entryId:'a',insight:'早期更看重速度。'},{entryId:'b',insight:'近期转向重视质量。'}]}], profile:[{claim:'两篇记录均反思工作选择。',evidence:evidence()}], changes:[{claim:'关注点从速度转向质量。',evidence:evidence()}], blindSpots:[{claim:'尚未解释转变的原因。',evidence:[{entryId:'a',quote:'重视速度'}]}], relations:[{claim:'两篇记录构成对工作选择的一贯反思。',evidence:evidence()}], system:[{claim:'以第一人称反思工作方式。',evidence:[{entryId:'a',quote:'重视速度'}]}]});
+const result = () => ({summary:'记录显示关注点从速度转向质量。', perArticle:[{entryId:'a',summary:'早期注重速度。',dimensions:[{name:'思想深度',score:70},{name:'自我觉察',score:60},{name:'逻辑连贯性',score:80},{name:'表达真诚度',score:65},{name:'反思与成长',score:72}]},{entryId:'b',summary:'近期转向质量。',dimensions:[{name:'思想深度',score:65},{name:'自我觉察',score:70},{name:'逻辑连贯性',score:75},{name:'表达真诚度',score:80},{name:'反思与成长',score:68}]}], topics:[{name:'工作选择',evidence:evidence()}], evolutions:[{name:'工作选择',stages:[{entryId:'a',insight:'早期更看重速度。'},{entryId:'b',insight:'近期转向重视质量。'}]}], profile:[{claim:'两篇记录均反思工作选择。',evidence:evidence()}], changes:[{claim:'关注点从速度转向质量。',evidence:evidence()}], blindSpots:[{claim:'尚未解释转变的原因。',evidence:[{entryId:'a',quote:'重视速度'}]}], relations:[{claim:'两篇记录构成对工作选择的一贯反思。',evidence:evidence()}], system:[{claim:'以第一人称反思工作方式。',evidence:[{entryId:'a',quote:'重视速度'}]}]});
 const response = value => new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(value)}}]}));
 const options = (extra = {}) => ({endpoint:'https://ai.example/v1',apiKey:'test-secret',model:'test-model',fetchImpl:async()=>response(result()),...extra});
 const rejectsCode = (promise, code, status) => assert.rejects(promise, error => error instanceof AnalysisError && error.code === code && (status === undefined || error.status === status));
@@ -107,14 +107,38 @@ test('drops profile claims with one entry and changes claims without two dates, 
 
 test('computes overall dimensions from every per-article score', async () => {
   const out = await analyzeEntries(entries(),options());
-  assert.deepEqual(out.dimensions.map(d=>d.name),['思想深度','论证严密性','语言表达','结构逻辑','批判与反思']);
-  assert.deepEqual(out.dimensions[0],{name:'思想深度',score:68,evidence:[
+  assert.deepEqual(out.noteDimensions.map(d=>d.name),['思想深度','自我觉察','逻辑连贯性','表达真诚度','反思与成长']);
+  assert.deepEqual(out.noteDimensions[0],{name:'思想深度',score:68,evidence:[
     {entryId:'a',title:'早期笔记',date:'2023-01-01',score:70},
     {entryId:'b',title:'近期笔记',date:'2024-02-29',score:65}
   ]});
   const rich = result(); rich.perArticle[0].dimensions[0].note='重视速度';
   const out2 = await analyzeEntries(entries(),options({fetchImpl:async()=>response(rich)}));
-  assert.equal(out2.dimensions[0].evidence[0].note,'重视速度');
+  assert.equal(out2.noteDimensions[0].evidence[0].note,'重视速度');
+  assert.deepEqual(out.wechatDimensions.map(d=>d.name),['思想深度','论证严密性','语言表达','结构逻辑','批判与反思']);
+  assert.equal(out.wechatDimensions[0].evidence.length,0);
+  assert.deepEqual(out.momentsDimensions.map(d=>d.name),['情感真实度','自我觉察','生活洞察','记录细腻度','心境延续性']);
+  assert.equal(out.momentsDimensions[0].evidence.length,0);
+});
+
+test('separates 朋友圈 moments dimensions from 公众号文章 dimensions', async () => {
+  const src = [
+    { id:'m1', title:'今日散步', body:'今天散步，想起小时候的夏天。', publishedAt:'2026-01-01', sourceType:'moments' },
+    { id:'w1', title:'一篇长文', body:'本文深入论证一个核心观点。', publishedAt:'2026-01-02', sourceType:'wechat' }
+  ];
+  const moments = [{name:'情感真实度',score:70},{name:'自我觉察',score:60},{name:'生活洞察',score:80},{name:'记录细腻度',score:65},{name:'心境延续性',score:72}];
+  const wechat = [{name:'思想深度',score:50},{name:'论证严密性',score:55},{name:'语言表达',score:60},{name:'结构逻辑',score:65},{name:'批判与反思',score:70}];
+  const value = {summary:'一篇朋友圈一篇公众号。', perArticle:[
+    {entryId:'m1',summary:'记录散步心情。',dimensions:moments},
+    {entryId:'w1',summary:'论证核心观点。',dimensions:wechat}
+  ], topics:[{name:'生活',evidence:[{entryId:'m1',quote:'散步'}]}], evolutions:[], profile:[{claim:'两类文字都在自我表达。',evidence:[{entryId:'m1',quote:'散步'},{entryId:'w1',quote:'论证'}]}], changes:[], blindSpots:[], relations:[{claim:'心境与论证互补。',evidence:[{entryId:'m1',quote:'散步'},{entryId:'w1',quote:'论证'}]}], system:[{claim:'第一人称叙述。',evidence:[{entryId:'m1',quote:'散步'}]}]};
+  const out = await analyzeEntries(src, options({fetchImpl:async()=>response(value)}));
+  assert.deepEqual(out.wechatDimensions.map(d=>d.name), ['思想深度','论证严密性','语言表达','结构逻辑','批判与反思']);
+  assert.equal(out.noteDimensions[0].evidence.length, 0);
+  assert.deepEqual(out.momentsDimensions.map(d=>d.name), ['情感真实度','自我觉察','生活洞察','记录细腻度','心境延续性']);
+  assert.equal(out.wechatDimensions[0].evidence.length, 1);
+  assert.equal(out.momentsDimensions[0].evidence.length, 1);
+  assert.deepEqual(out.perArticle.map(a=>[a.entryId,a.sourceType]), [['m1','moments'],['w1','wechat']]);
 });
 
 test('validates evolutions and blindSpots', async () => {
@@ -144,10 +168,10 @@ test('validates relations and system sections', async () => {
 test('validates per-article scores: canonical order, date sort, drops unknown and incomplete', async () => {
   const out = await analyzeEntries(entries(), options());
   assert.equal(out.perArticle.length, 2);
-  assert.deepEqual(out.perArticle[0], {entryId:'a', title:'早期笔记', date:'2023-01-01', summary:'早期注重速度。', dimensions:[{name:'思想深度',score:70},{name:'论证严密性',score:60},{name:'语言表达',score:80},{name:'结构逻辑',score:65},{name:'批判与反思',score:72}]});
-  assert.deepEqual(out.perArticle[1].dimensions.map(d=>d.name), ['思想深度','论证严密性','语言表达','结构逻辑','批判与反思']);
+  assert.deepEqual(out.perArticle[0], {entryId:'a', title:'早期笔记', date:'2023-01-01', sourceType:'note', summary:'早期注重速度。', dimensions:[{name:'思想深度',score:70},{name:'自我觉察',score:60},{name:'逻辑连贯性',score:80},{name:'表达真诚度',score:65},{name:'反思与成长',score:72}]});
+  assert.deepEqual(out.perArticle[1].dimensions.map(d=>d.name), ['思想深度','自我觉察','逻辑连贯性','表达真诚度','反思与成长']);
   const shuffled = result(); shuffled.perArticle[0].dimensions = [shuffled.perArticle[0].dimensions[1], shuffled.perArticle[0].dimensions[0], ...shuffled.perArticle[0].dimensions.slice(2)];
-  assert.deepEqual((await analyzeEntries(entries(),options({fetchImpl:async()=>response(shuffled)}))).perArticle[0].dimensions.map(d=>d.name), ['思想深度','论证严密性','语言表达','结构逻辑','批判与反思']);
+  assert.deepEqual((await analyzeEntries(entries(),options({fetchImpl:async()=>response(shuffled)}))).perArticle[0].dimensions.map(d=>d.name), ['思想深度','自我觉察','逻辑连贯性','表达真诚度','反思与成长']);
   const unknown = result(); unknown.perArticle = [{entryId:'c',dimensions:unknown.perArticle[0].dimensions}];
   await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(unknown)})),'AI_RESPONSE_INVALID',502);
   const incomplete = result(); incomplete.perArticle[0].dimensions = incomplete.perArticle[0].dimensions.slice(0,4);
@@ -170,10 +194,10 @@ test('accepts unbounded evidence count (over 20 items per section)', async () =>
   const body = Array.from({length:25},(_,i)=>`第${i}句内容`).join('，');
   const source = [{id:'z', title:'长文', body, publishedAt:'2023-01-01'}];
   const quotes = Array.from({length:25},(_,i)=>({entryId:'z', quote:`第${i}句内容`}));
-  const dims = [{name:'思想深度',score:70,evidence:quotes},{name:'论证严密性',score:60,evidence:quotes},{name:'语言表达',score:80,evidence:quotes},{name:'结构逻辑',score:65,evidence:quotes},{name:'批判与反思',score:72,evidence:quotes}];
+  const dims = [{name:'思想深度',score:70,evidence:quotes},{name:'自我觉察',score:60,evidence:quotes},{name:'逻辑连贯性',score:80,evidence:quotes},{name:'表达真诚度',score:65,evidence:quotes},{name:'反思与成长',score:72,evidence:quotes}];
   const value = {summary:'长文分析', dimensions:dims, perArticle:[{entryId:'z',summary:'概述。',dimensions:dims.map(d=>({name:d.name,score:d.score}))}], topics:[{name:'主题',evidence:quotes}], evolutions:[], profile:[], changes:[], blindSpots:[], relations:[], system:[]};
   const out = await analyzeEntries(source, options({fetchImpl:async()=>response(value)}));
-  assert.equal(out.dimensions[0].evidence.length, 1);
+  assert.equal(out.noteDimensions[0].evidence.length, 1);
   assert.equal(out.topics[0].evidence.length, 25);
 });
 
@@ -232,7 +256,7 @@ test('strips serialization markers from the body sent to the model, keeps origin
     {id:'b', title:'下篇', body:'故事继续。', publishedAt:'2026-01-02'}
   ];
   const ea = {entryId:'a',quote:'故事到此'}, eb = {entryId:'b',quote:'故事继续'};
-  const modelResult = {summary:'上下两篇写故事。', dimensions:[{name:'思想深度',score:50,evidence:[ea]},{name:'论证严密性',score:55,evidence:[eb]},{name:'语言表达',score:60,evidence:[ea]},{name:'结构逻辑',score:65,evidence:[eb]},{name:'批判与反思',score:70,evidence:[ea]}], perArticle:[{entryId:'a',dimensions:[{name:'思想深度',score:50},{name:'论证严密性',score:55},{name:'语言表达',score:60},{name:'结构逻辑',score:65},{name:'批判与反思',score:70}]},{entryId:'b',dimensions:[{name:'思想深度',score:52},{name:'论证严密性',score:57},{name:'语言表达',score:62},{name:'结构逻辑',score:67},{name:'批判与反思',score:72}]}], topics:[{name:'故事',evidence:[ea,eb]}], evolutions:[], profile:[{claim:'两篇都在写故事。',evidence:[ea,eb]}], changes:[], blindSpots:[], relations:[{claim:'上下篇承接。',evidence:[ea,eb]}], system:[{claim:'连载式叙事。',evidence:[ea]}]};
+  const modelResult = {summary:'上下两篇写故事。', perArticle:[{entryId:'a',dimensions:[{name:'思想深度',score:50},{name:'自我觉察',score:55},{name:'逻辑连贯性',score:60},{name:'表达真诚度',score:65},{name:'反思与成长',score:70}]},{entryId:'b',dimensions:[{name:'思想深度',score:52},{name:'自我觉察',score:57},{name:'逻辑连贯性',score:62},{name:'表达真诚度',score:67},{name:'反思与成长',score:72}]}], topics:[{name:'故事',evidence:[ea,eb]}], evolutions:[], profile:[{claim:'两篇都在写故事。',evidence:[ea,eb]}], changes:[], blindSpots:[], relations:[{claim:'上下篇承接。',evidence:[ea,eb]}], system:[{claim:'连载式叙事。',evidence:[ea]}]};
   let sent;
   const value = await analyzeEntries(source, options({fetchImpl:async(url, init)=>{
     sent = JSON.parse(init.body).messages[1].content;
