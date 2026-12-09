@@ -2,6 +2,8 @@ node_modules/
 data/
 scripts/wechat-fetched.json
 scripts/_*.mjs
+scripts/_*.ps1
+scripts/_*.json
 .env
 .env.*
 !.env.example
