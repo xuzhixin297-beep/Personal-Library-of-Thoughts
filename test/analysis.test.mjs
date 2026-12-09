@@ -64,6 +64,19 @@ test('incremental analysis drops evidence for articles absent from both full tex
   assert.deepEqual(out.topics[0].evidence, [{entryId:'a',quote:'重视速度'}]);
 });
 
+test('incremental analysis accepts history-article evidence by reference (no exact quote) but keeps exact-quote provenance for full-text articles', async () => {
+  const source = [entries()[0]]; // only 'a' in full text
+  const history = result();
+  const index = [{id:'a',title:'早期笔记',publishedAt:'2023-01-01'},{id:'b',title:'近期笔记',publishedAt:'2024-02-29'}];
+  const value = result();
+  value.topics[0].evidence = [
+    {entryId:'b',quote:'我改变了写作标准'},  // paraphrase not in synthetic body → survives (history)
+    {entryId:'a',quote:'速度优先永远'}       // paraphrase not in full body → dropped (full text)
+  ];
+  const out = await analyzeEntries(source, options({fetchImpl:async()=>response(value)}), { history, index });
+  assert.deepEqual(out.topics[0].evidence, [{entryId:'b',quote:'我改变了写作标准'}]);
+});
+
 test('rejects fabricated, misattributed, empty and non-string evidence', async () => {
   for (const patch of [
     {entryId:'a',quote:'并不存在的句子'}, {entryId:'unknown',quote:'重视速度'},
