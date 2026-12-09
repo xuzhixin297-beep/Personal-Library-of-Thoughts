@@ -105,19 +105,16 @@ test('drops profile claims with one entry and changes claims without two dates, 
   await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(none)})),'AI_RESPONSE_INVALID',502);
 });
 
-test('fixes dimension axes to the five canonical names, reorders them, and rejects missing/renamed axes', async () => {
+test('computes overall dimensions from every per-article score', async () => {
   const out = await analyzeEntries(entries(),options());
-  assert.equal(out.dimensions.length,5);
   assert.deepEqual(out.dimensions.map(d=>d.name),['思想深度','论证严密性','语言表达','结构逻辑','批判与反思']);
-  assert.deepEqual(out.dimensions[0],{name:'思想深度',score:70,evidence:[{entryId:'a',quote:'重视速度'}]});
-  const shuffled = result(); shuffled.dimensions = [shuffled.dimensions[1], shuffled.dimensions[0], ...shuffled.dimensions.slice(2)];
-  assert.deepEqual((await analyzeEntries(entries(),options({fetchImpl:async()=>response(shuffled)}))).dimensions.map(d=>d.name),['思想深度','论证严密性','语言表达','结构逻辑','批判与反思']);
-  const missing = result(); missing.dimensions = missing.dimensions.slice(0,4);
-  await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(missing)})),'AI_RESPONSE_INVALID',502);
-  const renamed = result(); renamed.dimensions[0].name='深度';
-  await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(renamed)})),'AI_RESPONSE_INVALID',502);
-  const dropScore = result(); dropScore.dimensions[0].score='高';
-  await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(dropScore)})),'AI_RESPONSE_INVALID',502);
+  assert.deepEqual(out.dimensions[0],{name:'思想深度',score:68,evidence:[
+    {entryId:'a',title:'早期笔记',date:'2023-01-01',score:70},
+    {entryId:'b',title:'近期笔记',date:'2024-02-29',score:65}
+  ]});
+  const rich = result(); rich.perArticle[0].dimensions[0].note='重视速度';
+  const out2 = await analyzeEntries(entries(),options({fetchImpl:async()=>response(rich)}));
+  assert.equal(out2.dimensions[0].evidence[0].note,'重视速度');
 });
 
 test('validates evolutions and blindSpots', async () => {
@@ -164,8 +161,7 @@ test('strict schema, Chinese descriptions and output bounds', async () => {
   for (const mutate of [
     v=>{v.topics[0].name='中'.repeat(61);}, v=>{v.profile[0].claim='中'.repeat(1001);},
     v=>{v.topics[0].evidence=[];},
-    v=>{v.topics[0].evidence=[{entryId:'a',quote:'中'.repeat(2001)}];},
-    v=>{v.dimensions=[];}, v=>{v.dimensions=Array(9).fill({name:'维度',score:50,evidence:evidence()});}
+    v=>{v.topics[0].evidence=[{entryId:'a',quote:'中'.repeat(2001)}];}
   ]) { const value=result(); mutate(value); bad.push(value); }
   for (const value of bad) await rejectsCode(analyzeEntries(entries(),options({fetchImpl:async()=>response(value)})),'AI_RESPONSE_INVALID');
 });
@@ -177,7 +173,7 @@ test('accepts unbounded evidence count (over 20 items per section)', async () =>
   const dims = [{name:'思想深度',score:70,evidence:quotes},{name:'论证严密性',score:60,evidence:quotes},{name:'语言表达',score:80,evidence:quotes},{name:'结构逻辑',score:65,evidence:quotes},{name:'批判与反思',score:72,evidence:quotes}];
   const value = {summary:'长文分析', dimensions:dims, perArticle:[{entryId:'z',summary:'概述。',dimensions:dims.map(d=>({name:d.name,score:d.score}))}], topics:[{name:'主题',evidence:quotes}], evolutions:[], profile:[], changes:[], blindSpots:[], relations:[], system:[]};
   const out = await analyzeEntries(source, options({fetchImpl:async()=>response(value)}));
-  assert.equal(out.dimensions[0].evidence.length, 25);
+  assert.equal(out.dimensions[0].evidence.length, 1);
   assert.equal(out.topics[0].evidence.length, 25);
 });
 
