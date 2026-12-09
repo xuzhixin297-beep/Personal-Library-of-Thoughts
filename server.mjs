@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
-import { analyzeEntries } from './lib/analysis.mjs';
+import { analyzeEntries, computeDimensions } from './lib/analysis.mjs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
@@ -40,7 +40,7 @@ export async function createApp(options = {}) {
   if (analysisFile) {
     try { analysis = JSON.parse(await readFile(analysisFile, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
-  const analysisConfig = options.analysisConfig ?? { endpoint:process.env.AI_ENDPOINT, apiKey:process.env.AI_API_KEY, model:process.env.AI_MODEL };
+  const analysisConfig = options.analysisConfig ?? { endpoint:process.env.AI_ENDPOINT, apiKey:process.env.AI_API_KEY, model:process.env.AI_MODEL, timeoutMs:90000 };
   const analysisEnabled = Boolean(analysisConfig.endpoint && analysisConfig.apiKey && analysisConfig.model);
   const analysisState = () => ({ enabled:analysisEnabled, model:analysisEnabled ? analysisConfig.model : null, analyzing, analysis, stale:Boolean(analysis && Object.entries(analysis.inputHashes).some(([id,hash]) => store.entries.find(e => e.id === id)?.hash !== hash)) });
   async function incrementalAnalysis(all, prev, entryIds) {
@@ -53,6 +53,12 @@ export async function createApp(options = {}) {
     if (fullText.length > 100) throw new AppError('本次需全文阅读的原文超过100篇，请分批');
     const index = all.map(entry => ({ id: entry.id, title: entry.title, publishedAt: entry.publishedAt ?? '' }));
     const result = await analyzeEntries(structuredClone(fullText), analysisConfig, { history: prev, index });
+    const merged = new Map();
+    for (const art of [...(Array.isArray(prev?.perArticle) ? prev.perArticle : []), ...(Array.isArray(result.perArticle) ? result.perArticle : [])]) {
+      if (art && typeof art.entryId === 'string') merged.set(art.entryId, art);
+    }
+    result.perArticle = [...merged.values()].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
+    result.dimensions = computeDimensions(result.perArticle);
     result.inputHashes = { ...prevHashes, ...result.inputHashes };
     return result;
   }

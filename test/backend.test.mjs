@@ -183,6 +183,9 @@ test('incremental analysis sends only new full-text entries and merges inputHash
   assert.ok(sent[1].history);
   const status = await (await f.request('analysis')).json();
   assert.deepEqual(Object.keys(status.analysis.inputHashes).sort(),[first.id,second.id].sort());
+  assert.equal(status.analysis.perArticle.length,2);
+  assert.deepEqual(status.analysis.perArticle.map(a=>a.entryId).sort(),[first.id,second.id].sort());
+  assert.equal(status.analysis.dimensions[0].evidence.length,2);
 });
 test('production cookies are Secure', async t => {
   const f = await fixture(t,{production:true});
