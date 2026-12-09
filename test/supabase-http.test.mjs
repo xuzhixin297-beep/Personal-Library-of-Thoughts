@@ -132,3 +132,28 @@ test('HTTP validates cloud topic rename and counts affected entries', async t =>
   assert.equal((await f.request('topics/rename',{method:'POST',body:{ from:'a', to:'a' }})).status,400);
   assert.deepEqual(await (await f.request('topics/rename',{method:'POST',body:{ from:'不存在', to:'新' }})).json(),{ from:'不存在', to:'新', affected:0 });
 });
+test('HTTP uploads an image to the adapter and serves its bytes back', async t => {
+  const png = Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3]);
+  const base64 = png.toString('base64');
+  const imgId = 'a'.repeat(32);
+  const posted = [];
+  const f = await fixture(t, (url, options) => {
+    if (auth(url)) return json({ id:ID });
+    if (url.pathname.endsWith('/library_images')) {
+      if (options.method === 'POST') { posted.push(JSON.parse(options.body)); return json([{ id:imgId }], 201); }
+      return json([{ id:imgId, mime:'image/png', data:base64, size:png.length }]);
+    }
+    return json([]);
+  });
+  assert.equal((await f.request('images',{method:'POST',body:{ mime:'text/html', data:base64 }})).status,415);
+  assert.equal((await f.request('images',{method:'POST',body:{ mime:'image/png', data:'!!' }})).status,400);
+  const upload = await f.request('images',{method:'POST',body:{ mime:'image/png', data:base64 }});
+  assert.equal(upload.status,201);
+  const { id, mime, size } = await upload.json();
+  assert.match(id,/^[0-9a-f]{32}$/); assert.equal(mime,'image/png'); assert.equal(size,png.length);
+  assert.equal(posted.length,1); assert.equal(posted[0].mime,'image/png'); assert.equal(posted[0].data,base64); assert.equal(posted[0].size,png.length); assert.match(posted[0].id,/^[0-9a-f]{32}$/);
+  const got = await f.request(`images/${id}`);
+  assert.equal(got.status,200); assert.equal(got.headers.get('content-type'),'image/png');
+  assert.deepEqual(new Uint8Array(await got.arrayBuffer()), new Uint8Array(png));
+  assert.equal((await f.request(`images/${id}`,{token:null})).status,401);
+});

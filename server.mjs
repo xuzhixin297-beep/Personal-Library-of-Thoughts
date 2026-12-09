@@ -14,6 +14,16 @@ import { fetchArticle } from './lib/fetch-article.mjs';
 const root = dirname(fileURLToPath(import.meta.url));
 const STATIC_FILES = new Map([['/','index.html'], ['/index.html','index.html'], ['/app.js','app.js'], ['/style.css','style.css'], ['/favicon.svg','favicon.svg']]);
 const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.svg':'image/svg+xml' };
+const IMAGE_MIMES = new Set(['image/jpeg','image/png','image/webp','image/gif']);
+const IMAGE_ID_RE = /^[0-9a-f]{32}$/i;
+function parseImageUpload(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new AppError('需要图片上传数据');
+  if (typeof body.mime !== 'string' || !IMAGE_MIMES.has(body.mime)) throw new AppError('图片类型不支持（仅 jpeg/png/webp/gif）',415);
+  if (typeof body.data !== 'string' || body.data.length > 3*1024*1024 || !/^[0-9A-Za-z+/]+={0,2}$/.test(body.data)) throw new AppError('图片数据无效',400);
+  let buffer; try { buffer = Buffer.from(body.data,'base64'); } catch { throw new AppError('图片数据无效'); }
+  if (buffer.length < 1 || buffer.length > 2*1024*1024) throw new AppError('图片超过 2MB 上限',413);
+  return { mime: body.mime, buffer };
+}
 export async function createApp(options = {}) {
   const host = options.host ?? process.env.HOST ?? '127.0.0.1';
   const password = options.password ?? process.env.OWNER_PASSWORD;
@@ -35,6 +45,7 @@ export async function createApp(options = {}) {
   const basePath = (options.basePath ?? process.env.BASE_PATH ?? '/library').replace(/\/$/,'');
   if (basePath && !/^\/[a-zA-Z0-9_/-]+$/.test(basePath)) throw new Error('BASE_PATH 无效');
   const store = supabase ? null : await new LibraryStore(options.dataFile ?? process.env.DATA_FILE ?? resolve(root,'data/library.json')).load();
+  const uploadDir = store ? resolve(dirname(store.file), 'uploads') : null;
   const analysisFile = store ? resolve(dirname(store.file), 'analysis.json') : null;
   let analysis = null, analyzing = false;
   if (analysisFile) {
@@ -76,7 +87,7 @@ export async function createApp(options = {}) {
   }
   const server = http.createServer(async (req,res) => {
     res.setHeader('Cache-Control','no-store'); res.setHeader('X-Content-Type-Options','nosniff'); res.setHeader('Referrer-Policy','no-referrer'); res.setHeader('X-Frame-Options','DENY'); res.setHeader('X-Robots-Tag','noindex, nofollow');
-    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     try {
       const url = new URL(req.url,'http://localhost'); let path = url.pathname;
       if (basePath && (path === basePath || path.startsWith(`${basePath}/`))) path = path.slice(basePath.length) || '/';
@@ -106,6 +117,20 @@ export async function createApp(options = {}) {
           await supabase.verify(token);
           if (session) return send(res,200,{ authenticated:true, mode:'supabase' });
           const client = createSupabaseClient({ origin:supabaseConfig.origin, publishableKey:supabaseConfig.publishableKey, accessToken:token, fetch:supabaseConfig.fetchImpl ?? globalThis.fetch, ...(supabaseConfig.timeoutMs === undefined ? {} : { timeoutMs:supabaseConfig.timeoutMs }) });
+          if (path === '/api/images' && req.method === 'POST') {
+            checkOrigin(req);
+            const body = await json(req);
+            const { mime, buffer } = parseImageUpload(body);
+            const id = randomBytes(16).toString('hex');
+            await client.uploadImage({ id, mime, data: buffer.toString('base64') });
+            return send(res,201,{ id, mime, size: buffer.length });
+          }
+          if (/^\/api\/images\/[^/]+$/.test(path) && req.method === 'GET') {
+            const image = await client.getImage(path.split('/').pop());
+            if (!image) throw new AppError('图片不存在或不可见',404);
+            res.writeHead(200,{ 'Content-Type':image.mime, 'Cache-Control':'private, max-age=3600' });
+            return res.end(Buffer.from(image.data,'base64'));
+          }
           if (path === '/api/fetch-url' && req.method === 'POST') {
             checkOrigin(req);
             const body = await json(req);
@@ -179,6 +204,24 @@ export async function createApp(options = {}) {
           let origin; try { origin = new URL(req.headers.origin).origin; } catch { throw new AppError('写请求需要同源 Origin',403); }
           const expected = options.origin ?? process.env.APP_ORIGIN ?? `${production ? 'https' : 'http'}://${req.headers.host}`;
           if (origin !== expected) throw new AppError('不允许跨源写入',403);
+        }
+        if (path === '/api/images' && req.method === 'POST') {
+          const body = await json(req);
+          const { mime, buffer } = parseImageUpload(body);
+          const id = randomBytes(16).toString('hex');
+          await mkdir(uploadDir,{recursive:true});
+          await writeFile(resolve(uploadDir,id),buffer,{mode:0o600});
+          await writeFile(resolve(uploadDir,`${id}.meta.json`),JSON.stringify({mime}),{mode:0o600});
+          return send(res,201,{ id, mime, size: buffer.length });
+        }
+        if (/^\/api\/images\/[^/]+$/.test(path) && req.method === 'GET') {
+          const id = path.split('/').pop();
+          if (!IMAGE_ID_RE.test(id)) throw new AppError('图片不存在',404);
+          const file = resolve(uploadDir,id);
+          let buffer, meta;
+          try { buffer = await readFile(file); meta = JSON.parse(await readFile(`${file}.meta.json`,'utf8')); } catch (error) { if (error.code === 'ENOENT') throw new AppError('图片不存在',404); throw error; }
+          res.writeHead(200,{ 'Content-Type':meta.mime, 'Cache-Control':'private, max-age=3600' });
+          return res.end(buffer);
         }
         if (path === '/api/fetch-url' && req.method === 'POST') {
           const body = await json(req);

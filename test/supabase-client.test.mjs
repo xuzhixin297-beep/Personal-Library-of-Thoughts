@@ -31,7 +31,7 @@ test('get maps only known fields and preserves source and validated revision sna
 });
 test('create validates and hashes canonical fields without owner/id/revisions', async () => {
   let called = 0;
-  const api = client(async (_, options) => { called++; const body = JSON.parse(options.body); assert.deepEqual(Object.keys(body).sort(), ['title', 'body', 'source_type', 'source_url', 'published_at', 'topics', 'content_hash'].sort()); assert.equal(body.content_hash, contentHash(fields)); return json([row()], 201); });
+  const api = client(async (_, options) => { called++; const body = JSON.parse(options.body); assert.deepEqual(Object.keys(body).sort(), ['title', 'body', 'source_type', 'source_url', 'published_at', 'topics', 'images', 'content_hash'].sort()); assert.equal(body.content_hash, contentHash(fields)); return json([row()], 201); });
   assert.equal((await api.createEntry(fields)).id, ID);
   for (const extra of [{ owner_id: ID }, { ownerId: ID }, { id: ID }, { revisions: [] }, { hash: 'forged' }]) await assert.rejects(api.createEntry({ ...fields, ...extra }), code('invalid_input'));
   await assert.rejects(api.createEntry({ ...fields, body: '' }), code('invalid_input')); assert.equal(called, 1);
@@ -119,14 +119,14 @@ test('previewImport dedups against existing entries by content hash and source U
   const api = client(async () => json([row()]));
   const same = { ...fields, title: '换个标题' };
   const sameUrl = { title: '另一篇', body: '完全不同的内容', sourceType: 'wechat', sourceUrl: fields.sourceUrl, publishedAt: '2026-01-01', topics: [] };
-  const fresh = { title: '新文', body: '全新的正文', sourceType: 'note', sourceUrl: '', publishedAt: '2026-01-02', topics: ['新'] };
+  const fresh = { title: '新文', body: '全新的正文', sourceType: 'note', sourceUrl: '', publishedAt: '2026-01-02', topics: ['新'], images: [] };
   const preview = await api.previewImport([same, sameUrl, fresh]);
   assert.equal(preview.total, 3); assert.equal(preview.accepted, 1); assert.equal(preview.duplicates, 2);
   assert.deepEqual(preview.items.map(i => i.status), ['duplicate', 'duplicate', 'new']);
   assert.deepEqual(preview.items[2].entry, fresh);
 });
 test('importEntries bulk inserts only new entries and returns decoded entries', async () => {
-  const fresh = { title: '新文', body: '全新的正文', sourceType: 'note', sourceUrl: '', publishedAt: '2026-01-02', topics: ['新'] };
+  const fresh = { title: '新文', body: '全新的正文', sourceType: 'note', sourceUrl: '', publishedAt: '2026-01-02', topics: ['新'], images: [] };
   let posted = null;
   const api = client(async (url, options) => {
     if (options.method === 'POST') {
@@ -170,4 +170,26 @@ test('saveAnalysis persists result and provenance; getAnalysis reads the latest 
   assert.equal(calls[1].path.endsWith('/library_analysis_inputs'), true); assert.equal(calls[1].body[0].entry_id, ID); assert.equal(calls[1].body[0].input_hash, contentHash(fields));
   assert.equal((await api.getAnalysis()).summary, '总结');
   assert.equal(await client(async url => new URL(url).pathname.endsWith('/library_analyses') ? json([]) : json([])).getAnalysis(), null);
+});
+test('uploadImage validates mime/size/base64 and inserts; getImage reads it back', async () => {
+  const id = 'a'.repeat(32);
+  const calls = [];
+  const api = client(async (url, options) => {
+    const path = new URL(url).pathname;
+    calls.push({ path, method: options.method, body: options.body ? JSON.parse(options.body) : null });
+    if (path.endsWith('/library_images')) {
+      if (options.method === 'POST') return json([{ id }], 201);
+      return json([{ id, mime: 'image/png', data: 'aGVsbG8=', size: 5 }]);
+    }
+    return json([]);
+  });
+  await assert.rejects(api.uploadImage({ id, mime: 'text/html', data: 'aGVsbG8=' }), code('invalid_input'));
+  await assert.rejects(api.uploadImage({ id, mime: 'image/png', data: '!!' }), code('invalid_input'));
+  await assert.rejects(api.uploadImage({ id, mime: 'image/png', data: 'aGVsbG8=', extra: 1 }), code('invalid_input'));
+  await assert.rejects(api.uploadImage({ id: 'BAD', mime: 'image/png', data: 'aGVsbG8=' }), code('invalid_id'));
+  assert.deepEqual(await api.uploadImage({ id: 'A'.repeat(32), mime: 'image/png', data: 'aGVsbG8=' }), { id });
+  assert.equal(calls[0].method, 'POST'); assert.equal(calls[0].body.id, id); assert.equal(calls[0].body.size, 5);
+  assert.deepEqual(await api.getImage(id), { id, mime: 'image/png', data: 'aGVsbG8=', size: 5 });
+  assert.equal(calls[1].method, 'GET'); assert.match(new URL('https://demo.supabase.co/rest/v1/library_images').pathname, /library_images/);
+  assert.equal(await client(async () => json([])).getImage(id), null);
 });

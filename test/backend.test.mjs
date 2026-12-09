@@ -64,8 +64,28 @@ test('Origin enforced including login; forged cookies fail; login rate limited',
   assert.equal((await f.request('login','POST',{ password:'test-password' })).status,429);
 });
 test('entry validation rejects impossible dates, unsafe URLs and oversized values', () => {
-  for (const patch of [{publishedAt:'2023-02-29'},{publishedAt:'2024-04-31'},{publishedAt:'not-a-date'},{sourceUrl:'javascript:alert(1)'},{sourceUrl:'https://user:pass@example.com'},{title:'x'.repeat(301)},{body:' '},{topics:[1]},{sourceType:'unknown'}]) assert.throws(()=>validateEntry(entry(patch)));
+  for (const patch of [{publishedAt:'2023-02-29'},{publishedAt:'2024-04-31'},{publishedAt:'not-a-date'},{sourceUrl:'javascript:alert(1)'},{sourceUrl:'https://user:pass@example.com'},{title:'x'.repeat(301)},{body:' '},{topics:[1]},{sourceType:'unknown'},{images:[{}]},{images:['x'.repeat(32)]},{images:Array(10).fill('ab'.repeat(16))}]) assert.throws(()=>validateEntry(entry(patch)));
   assert.equal(validateEntry(entry({publishedAt:''})).publishedAt,'');
+  assert.deepEqual(validateEntry(entry({images:['AB'.repeat(16),'ab'.repeat(16)]})).images,['ab'.repeat(16)]);
+});
+test('image upload stores and serves binary with mime and size bounds', async t => {
+  const f = await fixture(t); await f.login();
+  const png = Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3]);
+  const base64 = png.toString('base64');
+  assert.equal((await f.request('images','POST',{mime:'image/png',data:'!!not-base64!!'})).status,400);
+  assert.equal((await f.request('images','POST',{mime:'text/html',data:base64})).status,415);
+  assert.equal((await f.request('images','POST',{mime:'image/png',data:'x'.repeat(4*1024*1024)})).status,400);
+  const upload = await f.request('images','POST',{mime:'image/png',data:base64});
+  assert.equal(upload.status,201);
+  const { id, mime, size } = await upload.json();
+  assert.equal(mime,'image/png'); assert.equal(size,png.length); assert.match(id,/^[0-9a-f]{32}$/);
+  const got = await f.request(`images/${id}`);
+  assert.equal(got.status,200); assert.equal(got.headers.get('content-type'),'image/png');
+  assert.deepEqual(new Uint8Array(await got.arrayBuffer()),new Uint8Array(png));
+  assert.equal((await f.request('images/deadbeefdeadbeefdeadbeefdeadbeef')).status,404);
+  const created = await (await f.request('entries','POST',entry({images:[id]}))).json();
+  assert.deepEqual(created.entry.images,[id]);
+  assert.deepEqual((await (await f.request('entries')).json()).entries[0].images,[id]);
 });
 test('preview is read-only, import atomic and deduplicated, revisions persist and evidence quoted', async t => {
   const f = await fixture(t); await f.login();
