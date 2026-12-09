@@ -83,7 +83,7 @@ export async function createApp(options = {}) {
     }
     return [...map.values()].map(evo => ({ ...evo, stages: evo.stages.sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '')) }));
   };
-  async function incrementalAnalysis(all, prev, entryIds) {
+  async function incrementalAnalysis(all, prev, entryIds, fresh = false) {
     const prevHashes = prev?.inputHashes && typeof prev.inputHashes === 'object' ? prev.inputHashes : {};
     const needsFullText = all.filter(entry => prevHashes[entry.id] === undefined || prevHashes[entry.id] !== entry.hash);
     const explicit = (entryIds ?? []).map(id => all.find(entry => entry.id === id));
@@ -92,20 +92,24 @@ export async function createApp(options = {}) {
     if (!fullText.length) throw new AppError('没有新文章需要分析；如需全量重算，请勾选需要重新阅读的原文');
     if (fullText.length > 100) throw new AppError('本次需全文阅读的原文超过100篇，请分批');
     const index = all.map(entry => ({ id: entry.id, title: entry.title, publishedAt: entry.publishedAt ?? '', sourceType: entry.sourceType ?? 'note' }));
-    const result = await analyzeEntries(structuredClone(fullText), analysisConfig, { history: prev, index });
+    const result = await analyzeEntries(structuredClone(fullText), analysisConfig, { history: fresh ? null : prev, index });
     const merged = new Map();
     for (const art of [...(Array.isArray(prev?.perArticle) ? prev.perArticle : []), ...(Array.isArray(result.perArticle) ? result.perArticle : [])]) {
       if (art && typeof art.entryId === 'string') merged.set(art.entryId, art);
     }
     result.perArticle = [...merged.values()].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
     Object.assign(result, computeAllDimensions(result.perArticle));
-    result.topics = mergeKeyed(prev?.topics, result.topics, 'name');
-    result.profile = mergeKeyed(prev?.profile, result.profile, 'claim');
-    result.changes = mergeKeyed(prev?.changes, result.changes, 'claim');
-    result.blindSpots = mergeKeyed(prev?.blindSpots, result.blindSpots, 'claim');
-    result.relations = mergeKeyed(prev?.relations, result.relations, 'claim');
-    result.system = mergeKeyed(prev?.system, result.system, 'claim');
-    result.evolutions = mergeEvolutions(prev?.evolutions, result.evolutions);
+    if (fresh && prev) {
+      for (const key of ['summary','topics','profile','changes','blindSpots','relations','system','evolutions']) result[key] = prev[key];
+    } else {
+      result.topics = mergeKeyed(prev?.topics, result.topics, 'name');
+      result.profile = mergeKeyed(prev?.profile, result.profile, 'claim');
+      result.changes = mergeKeyed(prev?.changes, result.changes, 'claim');
+      result.blindSpots = mergeKeyed(prev?.blindSpots, result.blindSpots, 'claim');
+      result.relations = mergeKeyed(prev?.relations, result.relations, 'claim');
+      result.system = mergeKeyed(prev?.system, result.system, 'claim');
+      result.evolutions = mergeEvolutions(prev?.evolutions, result.evolutions);
+    }
     result.inputHashes = { ...prevHashes, ...result.inputHashes };
     return result;
   }
@@ -227,7 +231,7 @@ export async function createApp(options = {}) {
             const prev = await client.getAnalysis();
             analyzing = true;
             try {
-              const result = await incrementalAnalysis(all, prev, Array.isArray(body?.entryIds) ? body.entryIds : []);
+              const result = await incrementalAnalysis(all, prev, Array.isArray(body?.entryIds) ? body.entryIds : [], body?.fresh === true);
               await client.saveAnalysis(result);
               return send(res,200,{ enabled:true, model:analysisConfig.model, analyzing:false, analysis:result, stale:false });
             } finally { analyzing = false; }
@@ -284,7 +288,7 @@ export async function createApp(options = {}) {
           if (body?.consent !== true) throw new AppError('需要明确同意将原文发送至已配置的 AI 服务');
           analyzing = true;
           try {
-            const result = await incrementalAnalysis(store.entries, analysis, Array.isArray(body?.entryIds) ? body.entryIds : []);
+            const result = await incrementalAnalysis(store.entries, analysis, Array.isArray(body?.entryIds) ? body.entryIds : [], body?.fresh === true);
             await mkdir(dirname(analysisFile),{recursive:true});
             const temp = `${analysisFile}.tmp`; await writeFile(temp,JSON.stringify(result,null,2),{mode:0o600}); await rename(temp,analysisFile);
             analysis = result; analyzing = false; return send(res,200,analysisState());
