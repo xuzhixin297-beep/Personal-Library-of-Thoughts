@@ -193,3 +193,26 @@ test('uploadImage validates mime/size/base64 and inserts; getImage reads it back
   assert.equal(calls[1].method, 'GET'); assert.match(new URL('https://demo.supabase.co/rest/v1/library_images').pathname, /library_images/);
   assert.equal(await client(async () => json([])).getImage(id), null);
 });
+test('createShare patches share_token and guest reads go through anon RPCs', async () => {
+  const token = 'b'.repeat(32);
+  const calls = [];
+  const api = client(async (url, options) => {
+    const path = new URL(url).pathname;
+    calls.push({ path, method: options.method, body: options.body ? JSON.parse(options.body) : null });
+    if (path.endsWith('/library_entries')) return json([{ id: ID }]);
+    if (path.endsWith('/rpc/shared_entry')) return json({ entry: { id: ID, title: '标题', body: '原文内容', topics: [], publishedAt: '2026-12-07', sourceType: 'wechat', sourceUrl: '', images: [] }, perArticle: null });
+    if (path.endsWith('/rpc/shared_image')) return json({ mime: 'image/png', data: 'aGVsbG8=' });
+    return json([]);
+  });
+  assert.equal(await api.createShare(ID, token.toUpperCase()), token);
+  assert.equal(calls[0].method, 'PATCH');
+  assert.equal(calls[0].body.share_token, token);
+  const shared = await api.getSharedEntry(token);
+  assert.equal(shared.entry.id, ID); assert.equal(shared.perArticle, null);
+  assert.equal(calls[1].method, 'POST'); assert.deepEqual(calls[1].body, { p_token: token });
+  assert.deepEqual(await api.getSharedImage(token, 'a'.repeat(32)), { mime: 'image/png', data: 'aGVsbG8=' });
+  assert.deepEqual(calls[2].body, { p_token: token, p_image_id: 'a'.repeat(32) });
+  await assert.rejects(api.getSharedEntry('BAD'), code('invalid_id'));
+  assert.equal(await client(async () => json(null)).getSharedEntry(token), null);
+  assert.equal(await client(async () => json(null)).getSharedImage(token, 'a'.repeat(32)), null);
+});

@@ -35,6 +35,24 @@ test('DATA_FILE environment persists across app recreation and explicit option w
     await rm(dir,{recursive:true,force:true});
   }
 });
+test('local shares expose one entry without login and reuse its token', async t => {
+  const f = await fixture(t);
+  await f.login();
+  const saved = await f.store.add(entry());
+  const first = await f.request('shares','POST',{ entryId:saved.id });
+  assert.equal(first.status,200);
+  const firstBody = await first.json();
+  const token = firstBody.token;
+  assert.match(token,/^[0-9a-f]{32}$/);
+  assert.equal(firstBody.path,`/library/s/${token}`);
+  const guest = await fetch(`${f.origin}/library/api/share/${token}`);
+  assert.equal(guest.status,200);
+  const payload = await guest.json();
+  assert.equal(payload.entry.id,saved.id); assert.equal(payload.entry.body,saved.body); assert.equal(payload.perArticle,null);
+  assert.equal((await (await f.request('shares','POST',{ entryId:saved.id })).json()).token,token);
+  assert.equal((await fetch(`${f.origin}/library/api/share/${'b'.repeat(32)}`)).status,404);
+  assert.equal((await fetch(`${f.origin}/library/api/entries`)).status,401);
+});
 test('remote binding requires both explicit secrets; generated password only logged', async () => {
   await assert.rejects(createApp({ host:'0.0.0.0', password:'x', secret:'' }),/OWNER_PASSWORD/);
   const dir = await mkdtemp(join(tmpdir(),'library-config-')); const logs=[];

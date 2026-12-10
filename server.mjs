@@ -12,7 +12,7 @@ import { runtimeOptions } from './lib/runtime-config.mjs';
 import { createSupabaseLogin } from './lib/supabase-login.mjs';
 import { fetchArticle } from './lib/fetch-article.mjs';
 const root = dirname(fileURLToPath(import.meta.url));
-const STATIC_FILES = new Map([['/','index.html'], ['/index.html','index.html'], ['/app.js','app.js'], ['/style.css','style.css'], ['/favicon.svg','favicon.svg']]);
+const STATIC_FILES = new Map([['/','index.html'], ['/index.html','index.html'], ['/app.js','app.js'], ['/style.css','style.css'], ['/favicon.svg','favicon.svg'], ['/share.js','share.js']]);
 const MIME = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.svg':'image/svg+xml' };
 const IMAGE_MIMES = new Set(['image/jpeg','image/png','image/webp','image/gif']);
 const IMAGE_ID_RE = /^[0-9a-f]{32}$/i;
@@ -32,6 +32,8 @@ export async function createApp(options = {}) {
   // Snapshot the explicit configuration; requests never switch persistence sources.
   const supabaseConfig = supabase ? { ...options.supabase } : null;
   const cloudLogin = supabase ? createSupabaseLogin(supabaseConfig) : null;
+  // Guest share reads use the publishable key as anon, never the owner's token.
+  const shareClient = supabase ? createSupabaseClient({ origin:supabaseConfig.origin, publishableKey:supabaseConfig.publishableKey, accessToken:supabaseConfig.publishableKey, fetch:supabaseConfig.fetchImpl ?? globalThis.fetch, ...(supabaseConfig.timeoutMs === undefined ? {} : { timeoutMs:supabaseConfig.timeoutMs }) }) : null;
   const cloudAttempts = new Map();
   function checkOrigin(req) {
     let origin; try { origin = new URL(req.headers.origin).origin; } catch { throw new AppError('写请求需要同源 Origin',403); }
@@ -50,6 +52,26 @@ export async function createApp(options = {}) {
   let analysis = null, analyzing = false;
   if (analysisFile) {
     try { analysis = JSON.parse(await readFile(analysisFile, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  // Share tokens: token -> entryId. Cloud mode uses the share_token column + RPC;
+  // local mode persists to shares.json next to the data file.
+  const sharesFile = store ? resolve(dirname(store.file), 'shares.json') : null;
+  const shares = new Map();
+  if (sharesFile) {
+    try { const raw = JSON.parse(await readFile(sharesFile, 'utf8')); if (raw && typeof raw === 'object') for (const [token, entryId] of Object.entries(raw)) if (typeof token === 'string' && typeof entryId === 'string') shares.set(token, entryId); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  async function persistShares() {
+    if (!sharesFile) return;
+    await mkdir(dirname(sharesFile), { recursive: true });
+    const temp = `${sharesFile}.tmp`;
+    await writeFile(temp, JSON.stringify(Object.fromEntries(shares), null, 2), { mode: 0o600 });
+    await rename(temp, sharesFile);
+  }
+  function shareTokenFor(entryId) { for (const [token, id] of shares) if (id === entryId) return token; return null; }
+  function sharedEntryPayload(entry) {
+    const pa = analysis?.perArticle?.find(x => x.entryId === entry.id) || null;
+    return { entry: { id: entry.id, title: entry.title, body: entry.body, topics: entry.topics, publishedAt: entry.publishedAt, sourceType: entry.sourceType, sourceUrl: entry.sourceUrl, images: entry.images || [] }, perArticle: pa };
   }
   const analysisConfig = options.analysisConfig ?? { endpoint:process.env.AI_ENDPOINT, apiKey:process.env.AI_API_KEY, model:process.env.AI_MODEL, timeoutMs:90000 };
   const analysisEnabled = Boolean(analysisConfig.endpoint && analysisConfig.apiKey && analysisConfig.model);
@@ -148,6 +170,19 @@ export async function createApp(options = {}) {
               return send(res,status,{ error:'登录未完成，请检查凭据或稍后重试' });
             }
           }
+          const shareRead = /^\/api\/share\/([0-9a-f]{32})$/i.exec(path);
+          if (shareRead && req.method === 'GET') {
+            const payload = await shareClient.getSharedEntry(shareRead[1]);
+            if (!payload) throw new AppError('分享不存在或已失效',404);
+            return send(res,200,payload);
+          }
+          const shareImage = /^\/api\/share\/([0-9a-f]{32})\/image\/([0-9a-f]{32})$/i.exec(path);
+          if (shareImage && req.method === 'GET') {
+            const image = await shareClient.getSharedImage(shareImage[1], shareImage[2]);
+            if (!image) throw new AppError('图片不存在或未分享',404);
+            res.writeHead(200,{ 'Content-Type':image.mime, 'Cache-Control':'private, max-age=3600' });
+            return res.end(Buffer.from(image.data,'base64'));
+          }
           const session = path === '/api/session' && req.method === 'GET';
           const authorization = req.headers.authorization;
           if (!authorization && session) return send(res,200,{ authenticated:false, mode:'supabase' });
@@ -157,6 +192,14 @@ export async function createApp(options = {}) {
           await supabase.verify(token);
           if (session) return send(res,200,{ authenticated:true, mode:'supabase' });
           const client = createSupabaseClient({ origin:supabaseConfig.origin, publishableKey:supabaseConfig.publishableKey, accessToken:token, fetch:supabaseConfig.fetchImpl ?? globalThis.fetch, ...(supabaseConfig.timeoutMs === undefined ? {} : { timeoutMs:supabaseConfig.timeoutMs }) });
+          if (path === '/api/shares' && req.method === 'POST') {
+            checkOrigin(req);
+            const body = await json(req);
+            const entryId = typeof body?.entryId === 'string' ? body.entryId : '';
+            const shareToken = randomBytes(16).toString('hex');
+            await client.createShare(entryId, shareToken);
+            return send(res,200,{ token:shareToken, path:`${basePath}/s/${shareToken}` });
+          }
           if (path === '/api/images' && req.method === 'POST') {
             checkOrigin(req);
             const body = await json(req);
@@ -239,11 +282,36 @@ export async function createApp(options = {}) {
           throw new AppError('Supabase 模式暂不支持此 API',501);
         }
         if (!['GET','POST','PUT'].includes(req.method)) throw new AppError('不支持的方法',405);
+        if (path.startsWith('/api/share/') && req.method === 'GET') {
+          const m = /^\/api\/share\/([0-9a-f]{32})(?:\/image\/([0-9a-f]{32}))?$/i.exec(path);
+          if (!m) throw new AppError('分享不存在或已失效',404);
+          const [, shareToken, imageId] = m;
+          const entryId = shares.get(shareToken.toLowerCase());
+          const entry = entryId ? store.entries.find(item => item.id === entryId) : null;
+          if (!entry) throw new AppError('分享不存在或已失效',404);
+          if (imageId) {
+            if (!(entry.images || []).includes(imageId)) throw new AppError('图片不存在或未分享',404);
+            const file = resolve(uploadDir, imageId);
+            let buffer, meta;
+            try { buffer = await readFile(file); meta = JSON.parse(await readFile(`${file}.meta.json`,'utf8')); } catch (error) { if (error.code === 'ENOENT') throw new AppError('图片不存在或未分享',404); throw error; }
+            res.writeHead(200,{ 'Content-Type':meta.mime, 'Cache-Control':'private, max-age=3600' });
+            return res.end(buffer);
+          }
+          return send(res,200,sharedEntryPayload(entry));
+        }
         if (!['/api/session','/api/login'].includes(path) && !auth.authenticated(req)) throw new AppError('请先登录',401);
         if (req.method !== 'GET') {
           let origin; try { origin = new URL(req.headers.origin).origin; } catch { throw new AppError('写请求需要同源 Origin',403); }
           const expected = options.origin ?? process.env.APP_ORIGIN ?? `${production ? 'https' : 'http'}://${req.headers.host}`;
           if (origin !== expected) throw new AppError('不允许跨源写入',403);
+        }
+        if (path === '/api/shares' && req.method === 'POST') {
+          const body = await json(req);
+          const entry = store.entries.find(item => item.id === body?.entryId);
+          if (!entry) throw new AppError('原文不存在',404);
+          let shareToken = shareTokenFor(entry.id);
+          if (!shareToken) { shareToken = randomBytes(16).toString('hex'); shares.set(shareToken, entry.id); await persistShares(); }
+          return send(res,200,{ token:shareToken, path:`${basePath}/s/${shareToken}` });
         }
         if (path === '/api/images' && req.method === 'POST') {
           const body = await json(req);
@@ -295,6 +363,13 @@ export async function createApp(options = {}) {
           } finally { analyzing = false; }
         }
         throw new AppError('API 不存在',404);
+      }
+      if (/^\/s\/[0-9a-f]{32}$/i.test(path) && ['GET','HEAD'].includes(req.method)) {
+        let content;
+        try { content = await readFile(resolve(root,'public','share.html'),'utf8'); } catch (e) { if (e.code === 'ENOENT') throw new AppError('文件不存在',404); throw e; }
+        content = content.replaceAll('__BASE__', basePath || '');
+        res.writeHead(200,{ 'Content-Type':'text/html; charset=utf-8' });
+        return res.end(req.method === 'HEAD' ? undefined : content);
       }
       if (!['GET','HEAD'].includes(req.method) || !STATIC_FILES.has(path)) throw new AppError('文件不存在',404);
       if (basePath && url.pathname === basePath) { res.writeHead(308,{ Location:`${basePath}/` }); return res.end(); }

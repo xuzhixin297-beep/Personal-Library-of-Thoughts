@@ -157,3 +157,25 @@ test('HTTP uploads an image to the adapter and serves its bytes back', async t =
   assert.deepEqual(new Uint8Array(await got.arrayBuffer()), new Uint8Array(png));
   assert.equal((await f.request(`images/${id}`,{token:null})).status,401);
 });
+test('HTTP shares one entry publicly and reads it without a bearer', async t => {
+  const f = await fixture(t, (url, options) => {
+    if (auth(url)) return json({ id: ID });
+    if (url.pathname.endsWith('/library_entries') && options.method === 'PATCH') return json([{ id: ID }]);
+    if (url.pathname.endsWith('/rpc/shared_entry')) return json({ entry: { id: ID, title: '标题', body: '原文内容', topics: [], publishedAt: '2026-12-07', sourceType: 'note', sourceUrl: '', images: [] }, perArticle: { entryId: ID, dimensions: [] } });
+    if (url.pathname.endsWith('/rpc/shared_image')) return json({ mime: 'image/png', data: 'aGVsbG8=' });
+    return json([row()]);
+  });
+  const created = await f.request('shares', { method: 'POST', body: { entryId: ID } });
+  assert.equal(created.status, 200);
+  const { token, path } = await created.json();
+  assert.match(token, /^[0-9a-f]{32}$/); assert.equal(path, `/library/s/${token}`);
+  const guest = await f.request(`share/${token}`, { token: null });
+  assert.equal(guest.status, 200);
+  const payload = await guest.json();
+  assert.equal(payload.entry.id, ID); assert.equal(payload.perArticle.entryId, ID);
+  const image = await f.request(`share/${token}/image/${'a'.repeat(32)}`, { token: null });
+  assert.equal(image.status, 200); assert.equal(image.headers.get('content-type'), 'image/png');
+  assert.deepEqual(new Uint8Array(await image.arrayBuffer()), new Uint8Array(Buffer.from('aGVsbG8=', 'base64')));
+  const missing = await fixture(t, url => auth(url) ? json({ id: ID }) : json(null));
+  assert.equal((await missing.request(`share/${'b'.repeat(32)}`, { token: null })).status, 404);
+});
