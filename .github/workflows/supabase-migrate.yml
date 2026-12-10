@@ -2,8 +2,9 @@ name: Sync Supabase SQL
 
 # Applies migration files under supabase/migrations/ to the production Supabase
 # database, so a merged migration no longer needs a manual paste into the SQL
-# Editor. A push applies only the files that changed in that push (append-only
-# migration discipline); a manual run can target one file or replay every file.
+# Editor. A push applies only the files ADDED in that push (append-only
+# migration discipline). A manual run can target one file, or replay every file
+# on a fresh/empty database with the `all` switch.
 on:
   push:
     branches: [main]
@@ -12,9 +13,14 @@ on:
   workflow_dispatch:
     inputs:
       file:
-        description: "Optional single migration path (e.g. supabase/migrations/202612100001_shares.sql). Empty applies every migration in order."
+        description: "Optional single migration path to apply (e.g. supabase/migrations/202612100001_shares.sql)."
         required: false
         default: ""
+      all:
+        description: "Apply EVERY migration in order (only for a fresh/empty database; re-running an applied migration fails)."
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: supabase-sql
@@ -83,8 +89,14 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
             if [ -n "${{ inputs.file }}" ]; then
               files="${{ inputs.file }}"
-            else
+            elif [ "${{ inputs.all }}" = "true" ]; then
               files="$(ls supabase/migrations/*.sql | sort)"
+            else
+              echo "Nothing selected. Pass a specific file, or tick 'all' for a fresh database."
+              echo "Available migrations:"
+              ls supabase/migrations/*.sql | sort
+              echo "files=" >> "$GITHUB_OUTPUT"
+              exit 0
             fi
           else
             before="${{ github.event.before }}"
@@ -92,18 +104,20 @@ jobs:
             if [ -z "$before" ] || [ "$before" = "0000000000000000000000000000000000000000" ]; then
               files="$(ls supabase/migrations/*.sql | sort)"
             else
-              files="$(git diff --name-only --diff-filter=AM "$before" "$after" -- 'supabase/migrations/*.sql' | sort)"
+              # Added files only: an edited migration is assumed already applied
+              # and is deliberately not replayed (that would fail on non-idempotent DDL).
+              files="$(git diff --name-only --diff-filter=A "$before" "$after" -- 'supabase/migrations/*.sql' | sort)"
             fi
           fi
           if [ -z "${files:-}" ]; then
-            echo "No migration files changed; nothing to apply."
+            echo "No new migration files; nothing to apply."
             echo "files=" >> "$GITHUB_OUTPUT"
           else
             echo "$files"
             printf 'files<<EOF\n%s\nEOF\n' "$files" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Apply changed migrations to Supabase
+      - name: Apply selected migrations to Supabase
         if: steps.select.outputs.files != ''
         env:
           DB_URL: ${{ secrets.SUPABASE_DB_URL }}
