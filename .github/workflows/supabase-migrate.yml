@@ -1,0 +1,123 @@
+name: Sync Supabase SQL
+
+# Applies migration files under supabase/migrations/ to the production Supabase
+# database, so a merged migration no longer needs a manual paste into the SQL
+# Editor. A push applies only the files that changed in that push (append-only
+# migration discipline); a manual run can target one file or replay every file.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "supabase/migrations/**"
+  workflow_dispatch:
+    inputs:
+      file:
+        description: "Optional single migration path (e.g. supabase/migrations/202612100001_shares.sql). Empty applies every migration in order."
+        required: false
+        default: ""
+
+concurrency:
+  group: supabase-sql
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: rehearsal-only
+          POSTGRES_DB: rehearsal
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Cheap safety net: replay every migration against a throwaway database
+      # first, so a bad file fails here instead of half-applying to production.
+      - name: Rehearse every migration on a throwaway database
+        env:
+          PGPASSWORD: rehearsal-only
+          PGHOST: localhost
+          PGUSER: postgres
+          PGDATABASE: rehearsal
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -q -f supabase/tests/bootstrap.sql
+          for file in $(ls supabase/migrations/*.sql | sort); do
+            echo "::group::rehearse $file"
+            if grep -qiE '^[[:space:]]*begin[[:space:]]*;' "$file"; then
+              psql -v ON_ERROR_STOP=1 --no-psqlrc -q -f "$file"
+            else
+              psql -v ON_ERROR_STOP=1 --no-psqlrc -q --single-transaction -f "$file"
+            fi
+            echo "::endgroup::"
+          done
+
+      - name: Require database credentials
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "${DB_URL:-}" ]; then
+            echo "::error::Missing repository secret SUPABASE_DB_URL. Open the Supabase dashboard -> Connect -> Session pooler URI, then add it under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Decide which SQL files to apply
+        id: select
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            if [ -n "${{ inputs.file }}" ]; then
+              files="${{ inputs.file }}"
+            else
+              files="$(ls supabase/migrations/*.sql | sort)"
+            fi
+          else
+            before="${{ github.event.before }}"
+            after="${{ github.sha }}"
+            if [ -z "$before" ] || [ "$before" = "0000000000000000000000000000000000000000" ]; then
+              files="$(ls supabase/migrations/*.sql | sort)"
+            else
+              files="$(git diff --name-only --diff-filter=AM "$before" "$after" -- 'supabase/migrations/*.sql' | sort)"
+            fi
+          fi
+          if [ -z "${files:-}" ]; then
+            echo "No migration files changed; nothing to apply."
+            echo "files=" >> "$GITHUB_OUTPUT"
+          else
+            echo "$files"
+            printf 'files<<EOF\n%s\nEOF\n' "$files" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Apply changed migrations to Supabase
+        if: steps.select.outputs.files != ''
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PGSSLMODE: require
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            echo "::group::psql $file"
+            if grep -qiE '^[[:space:]]*begin[[:space:]]*;' "$file"; then
+              psql "$DB_URL" -v ON_ERROR_STOP=1 --no-psqlrc -f "$file"
+            else
+              psql "$DB_URL" -v ON_ERROR_STOP=1 --no-psqlrc --single-transaction -f "$file"
+            fi
+            echo "::endgroup::"
+          done <<< "${{ steps.select.outputs.files }}"

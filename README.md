@@ -9,6 +9,7 @@
 - 本地模式：原有密码登录与JSON存储，支持修订、导入、备份和可选AI。
 - 云端模式：设置 `LIBRARY_MODE=supabase`、`SUPABASE_URL`、`SUPABASE_PUBLISHABLE_KEY` 显式启用。已有邮箱密码登录、分页阅读、新建与带修订历史的编辑，以及导入预览与导入、备份导出、主题统计与重命名、画像与 AI 分析（结果写入 Supabase `library_analyses` / `library_analysis_inputs` 表）；仅页面内存保存访问令牌，刷新需重新登录。参见 [云端界面](docs/cloud-ui.md) 与 [HTTP接口](docs/supabase-http.md)。
 - Supabase权限：隔离PostgreSQL16的RLS测试通过，真实项目（Antemundane）已部署验收：建表迁移与 Auth 账号已就绪，匿名访问被 RLS 拒绝（401），48 篇已迁移。参见 [设置与验证](docs/supabase-setup.md)。
+- 自动同步 SQL：`supabase/migrations/` 下新增或修改的迁移文件，由 GitHub Actions（[Sync Supabase SQL](.github/workflows/supabase-migrate.yml)）在推送到 `main` 时自动执行到 Supabase，无需再手动粘贴 SQL Editor；需在仓库 Settings → Secrets and variables → Actions 配置 `SUPABASE_DB_URL`（Supabase 控制台 Connect → Session pooler URI）。工作流会先在一次性 PostgreSQL 上重放全部迁移做预演，通过后才对线上执行本次变更的文件。
 - 微信：仅有采集状态机与本机截图/OCR工具，未接通真实自动浏览。**把已有文章搬进来的具体做法见 [微信内容导入指南](docs/wechat-import-guide.md)**；朋友圈自动采集（爬虫）的可行性与计划见 [朋友圈采集设计](docs/moments-crawler.md)。参见 [开源调研](docs/wechat-open-source-research.md) 和 [采集契约](docs/capture-contract.md)。
 - 主站：已核实为 Astro 静态 GitHub Pages，无 Node 运行时。集成决策为独立 Node 服务置于隐藏 URL，主站零改动、不加导航入口。参见 [主站集成](docs/main-site-integration.md)、[部署边界](docs/deployment.md) 与 [隐藏子域部署](docs/deploy-hidden-subdomain.md)。
 

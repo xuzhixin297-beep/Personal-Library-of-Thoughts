@@ -24,7 +24,7 @@
 > 完整步骤较长，你注册好 Render 和 Supabase 两个账号后，我再带你逐步走。骨架如下：
 
 1. **建 Supabase 项目**（免费）→ 拿到 `SUPABASE_URL` 和 `SUPABASE_PUBLISHABLE_KEY`。
-2. **执行建表 SQL**：打开 Supabase SQL Editor，粘贴并运行 `supabase/migrations/202612070001_private_library.sql`（已含 RLS 行级权限，保证只有你自己能读写）。
+2. **执行建表 SQL**：`supabase/migrations/` 里的 SQL 已由 [Sync Supabase SQL](.github/workflows/supabase-migrate.yml) 在推送到 `main` 时自动执行到 Supabase（需先在仓库 Settings → Secrets 配置 `SUPABASE_DB_URL`，取 Session pooler URI）；若想手动，也可打开 Supabase SQL Editor，按文件名顺序粘贴运行这些 SQL（已含 RLS 行级权限，保证只有你自己能读写）。
 3. **建一个你自己的登录账号**：Supabase → Authentication → Add user → 填邮箱 + 密码；复制这个用户的 **Auth User UUID**（形如 `aaaa-bbbb-...`）。
 4. **把自己设为「图书馆所有者」**（最关键的一步，不执行则无人有权读写数据）：回到 SQL Editor，执行下面这句，把 UUID 换成你自己的：
    ```sql
