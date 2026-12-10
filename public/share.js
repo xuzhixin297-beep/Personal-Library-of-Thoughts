@@ -1,4 +1,4 @@
-const base = document.querySelector('base')?.getAttribute('href') || './';
+const base = location.pathname.replace(/\/s\/[0-9a-f]{32}\/?$/i, '') + '/';
 const token = (location.pathname.match(/\/s\/([0-9a-f]{32})$/i) || [])[1];
 const sources = { wechat: '微信公众号', moments: '微信朋友圈', note: '个人手记' };
 const $ = s => document.querySelector(s);

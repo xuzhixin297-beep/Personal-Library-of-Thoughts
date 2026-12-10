@@ -9,7 +9,7 @@ import { isLoopback, makeAuth } from './lib/auth.mjs';
 import { createSupabaseAuthVerifier, SupabaseAuthError } from './lib/supabase-auth.mjs';
 import { createSupabaseClient, SupabaseAdapterError } from './lib/supabase-client.mjs';
 import { runtimeOptions } from './lib/runtime-config.mjs';
-import { createSupabaseLogin } from './lib/supabase-login.mjs';
+import { createSupabaseLogin, createSupabaseRefresh } from './lib/supabase-login.mjs';
 import { fetchArticle } from './lib/fetch-article.mjs';
 const root = dirname(fileURLToPath(import.meta.url));
 const STATIC_FILES = new Map([['/','index.html'], ['/index.html','index.html'], ['/app.js','app.js'], ['/style.css','style.css'], ['/favicon.svg','favicon.svg'], ['/share.js','share.js']]);
@@ -32,6 +32,7 @@ export async function createApp(options = {}) {
   // Snapshot the explicit configuration; requests never switch persistence sources.
   const supabaseConfig = supabase ? { ...options.supabase } : null;
   const cloudLogin = supabase ? createSupabaseLogin(supabaseConfig) : null;
+  const cloudRefresh = supabase ? createSupabaseRefresh(supabaseConfig) : null;
   // Guest share reads use the publishable key as anon, never the owner's token.
   const shareClient = supabase ? createSupabaseClient({ origin:supabaseConfig.origin, publishableKey:supabaseConfig.publishableKey, accessToken:supabaseConfig.publishableKey, fetch:supabaseConfig.fetchImpl ?? globalThis.fetch, ...(supabaseConfig.timeoutMs === undefined ? {} : { timeoutMs:supabaseConfig.timeoutMs }) }) : null;
   const cloudAttempts = new Map();
@@ -168,6 +169,14 @@ export async function createApp(options = {}) {
             catch (error) {
               const status = error instanceof SupabaseAuthError ? error.code === 'timeout' ? 504 : ['invalid_token','unauthorized'].includes(error.code) ? 401 : error.code === 'invalid_input' ? 400 : 502 : error instanceof AppError ? error.status : 502;
               return send(res,status,{ error:'登录未完成，请检查凭据或稍后重试' });
+            }
+          }
+          if (path === '/api/cloud-refresh' && req.method === 'POST') {
+            checkOrigin(req);
+            try { return send(res,200,await cloudRefresh(await json(req))); }
+            catch (error) {
+              const status = error instanceof SupabaseAuthError ? error.code === 'timeout' ? 504 : ['invalid_token','unauthorized'].includes(error.code) ? 401 : error.code === 'invalid_input' ? 400 : 502 : 502;
+              return send(res,status,{ error:'会话刷新失败，请重新登录' });
             }
           }
           const shareRead = /^\/api\/share\/([0-9a-f]{32})$/i.exec(path);

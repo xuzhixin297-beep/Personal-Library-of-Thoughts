@@ -12,7 +12,7 @@ async function fixture(t, remote, timeoutMs = 1000) {
   app.server.listen(0,'127.0.0.1'); await once(app.server,'listening');
   const origin = `http://127.0.0.1:${app.server.address().port}`;
   t.after(() => new Promise(resolve=>app.server.close(resolve)));
-  return { calls, request:(body = {email:'owner@example.com',password:PASSWORD}, headers = {}) => fetch(`${origin}/library/api/cloud-login`, {method:'POST',headers:{Origin:origin,'Content-Type':'application/json',...headers},body:JSON.stringify(body)}) };
+  return { calls, request:(body = {email:'owner@example.com',password:PASSWORD}, headers = {}) => fetch(`${origin}/library/api/cloud-login`, {method:'POST',headers:{Origin:origin,'Content-Type':'application/json',...headers},body:JSON.stringify(body)}), refreshRequest:(body = {refreshToken:'refresh-old'}, headers = {}) => fetch(`${origin}/library/api/cloud-refresh`, {method:'POST',headers:{Origin:origin,'Content-Type':'application/json',...headers},body:JSON.stringify(body)}) };
 }
 test('cloud login uses fixed password endpoint and verifies token; returns only minimal fields', async t => {
   const f = await fixture(t, (url, init) => {
@@ -26,7 +26,7 @@ test('cloud login uses fixed password endpoint and verifies token; returns only 
     return json({id:ID,email:'secret-email',password:PASSWORD});
   });
   const response=await f.request();assert.equal(response.status,200);
-  assert.deepEqual(await response.json(),{accessToken:TOKEN,expiresIn:3600,user:{id:ID}});
+  assert.deepEqual(await response.json(),{accessToken:TOKEN,refreshToken:'refresh-private',expiresIn:3600,user:{id:ID}});
   assert.equal(f.calls.length,2);assert.equal(response.headers.get('set-cookie'),null);
 });
 test('password failures are generic and do not leak upstream secrets',async t=>{
@@ -39,6 +39,20 @@ test('cross-origin and custom endpoints rejected before upstream; attempts limit
   assert.equal((await f.request({email:'a@b.c',password:PASSWORD,endpoint:'https://evil.example'})).status,400);assert.equal(f.calls.length,0);
   for(let i=0;i<9;i++)assert.equal((await f.request(undefined,{'X-Forwarded-For':`192.0.2.${i}`})).status,401);
   assert.equal((await f.request()).status,429);assert.equal(f.calls.length,9);
+});
+test('cloud refresh exchanges a refresh token without verifying the new access token', async t => {
+  const f = await fixture(t, (url, init) => {
+    assert.equal(url.pathname,'/auth/v1/token'); assert.equal(url.search,'?grant_type=refresh_token');
+    assert.equal(init.method,'POST'); assert.equal(init.redirect,'error'); assert.equal(init.headers.apikey,'sb_publishable_example');
+    assert.deepEqual(JSON.parse(init.body),{refresh_token:'refresh-old'});
+    return json({access_token:TOKEN,expires_in:3600,refresh_token:'refresh-new'});
+  });
+  const response = await f.refreshRequest();
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{accessToken:TOKEN,refreshToken:'refresh-new',expiresIn:3600});
+  assert.equal(f.calls.length,1);
+  assert.equal((await f.refreshRequest({refreshToken:''})).status,400);
+  assert.equal((await f.refreshRequest({refreshToken:'x'.repeat(8193)})).status,400);
 });
 test('verification failure, redirects, oversized streaming response, network and deadline fail safely',async t=>{
   for(const mode of ['verify','verify-denied','verify-timeout','redirect','size','length','network','timeout','stream-timeout']) {

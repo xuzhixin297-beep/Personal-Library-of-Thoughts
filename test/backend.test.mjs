@@ -52,6 +52,15 @@ test('local shares expose one entry without login and reuse its token', async t 
   assert.equal((await (await f.request('shares','POST',{ entryId:saved.id })).json()).token,token);
   assert.equal((await fetch(`${f.origin}/library/api/share/${'b'.repeat(32)}`)).status,404);
   assert.equal((await fetch(`${f.origin}/library/api/entries`)).status,401);
+  // The share page must not rely on <base> (CSP base-uri is 'none'): assets are absolute to the base path.
+  const page = await fetch(`${f.origin}/library/s/${token}`);
+  assert.equal(page.status,200);
+  const html = await page.text();
+  assert.ok(html.includes('/library/share.js') && html.includes('/library/style.css'));
+  assert.ok(!html.includes('<base') && !html.includes('__BASE__'));
+  const script = await fetch(`${f.origin}/library/share.js`);
+  assert.equal(script.status,200);
+  assert.match(script.headers.get('content-type'),/text\/javascript/);
 });
 test('remote binding requires both explicit secrets; generated password only logged', async () => {
   await assert.rejects(createApp({ host:'0.0.0.0', password:'x', secret:'' }),/OWNER_PASSWORD/);
